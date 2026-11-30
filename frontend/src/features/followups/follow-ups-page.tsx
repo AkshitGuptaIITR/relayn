@@ -13,11 +13,11 @@ export function FollowUpsPage() {
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       <div>
-        <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-          <CheckSquare className="w-5 h-5 text-indigo-400" />
+        <h1 className="text-2xl font-semibold text-ink tracking-tight flex items-center gap-2">
+          <CheckSquare className="w-5 h-5 text-primary" aria-hidden="true" />
           Software Engineering Follow-ups & To-Dos
-        </h2>
-        <p className="text-xs text-slate-400 mt-1">
+        </h1>
+        <p className="text-sm text-ink-muted mt-1">
           Pending availability replies, take-home challenge deadlines, and offer response actions
         </p>
       </div>

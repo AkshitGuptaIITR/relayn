@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 
 class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1)
+    keep_signed_in: bool = False
 
 
 class AuthStatusResponse(BaseModel):

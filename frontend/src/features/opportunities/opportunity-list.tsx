@@ -53,8 +53,8 @@ export function OpportunityList({ onSelectOpportunity }: Props) {
             onClick={() => setFilter(f)}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition cursor-pointer ${
               filter === f
-                ? 'bg-indigo-600 text-white shadow'
-                : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
+                ? 'bg-primary text-white'
+                : 'bg-surface text-ink-secondary hover:text-ink border border-border'
             }`}
           >
             {f} {f === 'all' && `(${opportunities.length})`}
@@ -63,14 +63,14 @@ export function OpportunityList({ onSelectOpportunity }: Props) {
       </div>
 
       {isLoading && (
-        <div className="py-12 text-center text-slate-500 text-sm">
-          Loading software engineering pipeline...
+        <div className="py-12 text-center text-ink-muted text-sm">
+          Loading software engineering pipeline…
         </div>
       )}
 
       {!isLoading && filtered.length === 0 && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-slate-400">
-          <Briefcase className="w-8 h-8 text-slate-600 mx-auto mb-2" />
+        <div className="rounded-xl border border-border bg-surface p-8 text-center text-ink-muted">
+          <Briefcase className="w-8 h-8 text-ink-muted mx-auto mb-2" aria-hidden="true" />
           <p className="text-sm">No software engineering opportunities match this filter.</p>
         </div>
       )}

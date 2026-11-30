@@ -1,5 +1,10 @@
 import { useMemo, useState } from 'react'
-import { sankey as d3Sankey, sankeyLinkHorizontal } from 'd3-sankey'
+import {
+  sankey as d3Sankey,
+  sankeyLinkHorizontal,
+  type SankeyLink,
+  type SankeyNode,
+} from 'd3-sankey'
 import type { OpportunitySummary } from '../../types/career'
 
 interface SankeyNodeExtra {
@@ -13,6 +18,8 @@ interface SankeyLinkExtra {
   target: number
   value: number
 }
+
+type LayoutNode = SankeyNode<SankeyNodeExtra, SankeyLinkExtra>
 
 interface Props {
   opportunities: OpportunitySummary[]
@@ -156,8 +163,8 @@ export function TrueSankeyDiagram({ opportunities, width = 880, height = 360 }: 
         <svg width={width} height={height} className="select-none mx-auto">
           <defs>
             {links.map((link, i) => {
-              const sourceNode = link.source as any
-              const targetNode = link.target as any
+              const sourceNode = link.source as LayoutNode
+              const targetNode = link.target as LayoutNode
               const gradId = `gradient-swe-${i}`
 
               return (
@@ -165,8 +172,8 @@ export function TrueSankeyDiagram({ opportunities, width = 880, height = 360 }: 
                   key={gradId}
                   id={gradId}
                   gradientUnits="userSpaceOnUse"
-                  x1={sourceNode.x1}
-                  x2={targetNode.x0}
+                  x1={sourceNode.x1 ?? 0}
+                  x2={targetNode.x0 ?? 0}
                 >
                   <stop offset="0%" stopColor={sourceNode.color} stopOpacity={0.45} />
                   <stop offset="100%" stopColor={targetNode.color} stopOpacity={0.45} />
@@ -178,10 +185,10 @@ export function TrueSankeyDiagram({ opportunities, width = 880, height = 360 }: 
           {/* Sankey Flow Links */}
           <g fill="none">
             {links.map((link, i) => {
-              const d = linkPath(link as any)
+              const d = linkPath(link as unknown as SankeyLink<Record<string, unknown>, Record<string, unknown>>)
               if (!d) return null
-              const sourceNode = link.source as any
-              const targetNode = link.target as any
+              const sourceNode = link.source as LayoutNode
+              const targetNode = link.target as LayoutNode
 
               return (
                 <path
@@ -205,20 +212,24 @@ export function TrueSankeyDiagram({ opportunities, width = 880, height = 360 }: 
 
           {/* Vertical Node Blocks and Stage Labels */}
           <g>
-            {nodes.map((node: any, i) => {
-              const isRightSide = node.x0 > width / 2
+            {nodes.map((node, i) => {
+              const x0 = node.x0 ?? 0
+              const x1 = node.x1 ?? 0
+              const y0 = node.y0 ?? 0
+              const y1 = node.y1 ?? 0
+              const isRightSide = x0 > width / 2
               return (
-                <g key={i} transform={`translate(${node.x0}, ${node.y0})`}>
+                <g key={i} transform={`translate(${x0}, ${y0})`}>
                   <rect
-                    width={node.x1 - node.x0}
-                    height={Math.max(4, node.y1 - node.y0)}
+                    width={x1 - x0}
+                    height={Math.max(4, y1 - y0)}
                     fill={node.color}
                     rx={3}
                     className="shadow"
                   />
                   <text
-                    x={isRightSide ? node.x1 - node.x0 + 8 : -8}
-                    y={(node.y1 - node.y0) / 2}
+                    x={isRightSide ? x1 - x0 + 8 : -8}
+                    y={(y1 - y0) / 2}
                     dy="0.35em"
                     textAnchor={isRightSide ? 'start' : 'end'}
                     className="fill-slate-200 text-[11px] font-semibold tracking-tight"

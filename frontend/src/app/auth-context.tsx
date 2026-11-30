@@ -1,59 +1,78 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
-import { apiClient, setCsrfToken } from '../lib/api'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { apiClient, registerUnauthorizedHandler, setCsrfToken } from '../lib/api'
 import type { AuthStatus } from '../types/auth'
+import { AuthContext } from './use-auth'
 
-interface AuthContextType {
-  auth: AuthStatus | null
-  isLoading: boolean
-  error: string | null
-  login: (password: string) => Promise<void>
-  logout: () => Promise<void>
-  refreshAuth: () => Promise<void>
-}
-
-const AuthContext = createContext<AuthContextType | null>(null)
-
-export function AuthProvider({ children }: { children: React.ReactNode }) {
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient()
   const [auth, setAuth] = useState<AuthStatus | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const refreshAuth = async () => {
+  const refreshAuth = useCallback(async () => {
+    setIsLoading(true)
     try {
       const data = await apiClient<AuthStatus>('/api/auth/me')
       setAuth(data)
-      if (data.csrf_token) {
-        setCsrfToken(data.csrf_token)
-      } else {
-        setCsrfToken(null)
-      }
+      setCsrfToken(data.csrf_token ?? null)
       setError(null)
-    } catch (err: any) {
+    } catch (err: unknown) {
       setAuth(null)
       setCsrfToken(null)
-      setError(err.message)
+      setError(err instanceof Error ? err.message : 'Unable to verify session')
     } finally {
       setIsLoading(false)
     }
-  }
-
-  useEffect(() => {
-    refreshAuth()
   }, [])
 
-  const login = async (password: string) => {
+  useEffect(() => {
+    let active = true
+
+    async function loadSession() {
+      try {
+        const data = await apiClient<AuthStatus>('/api/auth/me')
+        if (!active) return
+        setAuth(data)
+        setCsrfToken(data.csrf_token ?? null)
+        setError(null)
+      } catch (err: unknown) {
+        if (!active) return
+        setAuth(null)
+        setCsrfToken(null)
+        setError(err instanceof Error ? err.message : 'Unable to verify session')
+      } finally {
+        if (active) {
+          setIsLoading(false)
+        }
+      }
+    }
+
+    void loadSession()
+
+    registerUnauthorizedHandler(() => {
+      setAuth(null)
+      setCsrfToken(null)
+      queryClient.clear()
+    })
+
+    return () => {
+      active = false
+      registerUnauthorizedHandler(null)
+    }
+  }, [queryClient])
+
+  const login = async (password: string, keepSignedIn = false) => {
     setError(null)
     try {
       const data = await apiClient<AuthStatus>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, keep_signed_in: keepSignedIn }),
       })
       setAuth(data)
-      if (data.csrf_token) {
-        setCsrfToken(data.csrf_token)
-      }
-    } catch (err: any) {
-      setError(err.message)
+      setCsrfToken(data.csrf_token ?? null)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Authentication failed')
       throw err
     }
   }
@@ -64,8 +83,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setAuth(null)
       setCsrfToken(null)
-      // Hard reload or state reset
-      window.location.href = '/login'
+      queryClient.clear()
     }
   }
 
@@ -83,12 +101,4 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       {children}
     </AuthContext.Provider>
   )
-}
-
-export function useAuth() {
-  const context = useContext(AuthContext)
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider')
-  }
-  return context
 }

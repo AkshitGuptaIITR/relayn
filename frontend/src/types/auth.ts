@@ -6,8 +6,14 @@ export interface AuthStatus {
   is_demo_mode: boolean
 }
 
-export interface ApiError {
+export interface ValidationErrorItem {
+  loc?: Array<string | number>
+  msg: string
+  type?: string
+}
+
+export interface ApiErrorPayload {
   error?: string
   message?: string
-  detail?: string
+  detail?: string | ValidationErrorItem[]
 }

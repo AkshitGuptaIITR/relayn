@@ -1,16 +1,35 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from './app/auth-context'
-import { LoginPage } from './features/auth/login-page'
 import { AppLayout } from './app/app-layout'
 import { ProtectedRoute } from './app/protected-route'
-import { OpportunityList } from './features/opportunities/opportunity-list'
-import { OpportunityDetailView } from './features/opportunities/opportunity-detail'
-import { DashboardPage } from './features/dashboard/dashboard-page'
-import { ReviewQueuePage } from './features/review/review-queue-page'
-import { FollowUpsPage } from './features/followups/follow-ups-page'
-import { SettingsPage } from './features/settings/settings-page'
+import { ErrorBoundary } from './components/error-boundary'
+import { Skeleton } from './components/ui/skeleton'
+
+const LoginPage = lazy(() =>
+  import('./features/auth/login-page').then((m) => ({ default: m.LoginPage }))
+)
+const DashboardPage = lazy(() =>
+  import('./features/dashboard/dashboard-page').then((m) => ({ default: m.DashboardPage }))
+)
+const OpportunityList = lazy(() =>
+  import('./features/opportunities/opportunity-list').then((m) => ({ default: m.OpportunityList }))
+)
+const OpportunityDetailView = lazy(() =>
+  import('./features/opportunities/opportunity-detail').then((m) => ({
+    default: m.OpportunityDetailView,
+  }))
+)
+const ReviewQueuePage = lazy(() =>
+  import('./features/review/review-queue-page').then((m) => ({ default: m.ReviewQueuePage }))
+)
+const FollowUpsPage = lazy(() =>
+  import('./features/followups/follow-ups-page').then((m) => ({ default: m.FollowUpsPage }))
+)
+const SettingsPage = lazy(() =>
+  import('./features/settings/settings-page').then((m) => ({ default: m.SettingsPage }))
+)
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -20,6 +39,16 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+function RouteFallback() {
+  return (
+    <div className="space-y-4 py-4" role="status" aria-live="polite" aria-label="Loading view">
+      <Skeleton className="h-8 w-56" />
+      <Skeleton className="h-32 w-full" />
+      <Skeleton className="h-64 w-full" />
+    </div>
+  )
+}
 
 function OpportunitiesPage() {
   const [selectedOppId, setSelectedOppId] = useState<string | null>(null)
@@ -37,8 +66,8 @@ function OpportunitiesPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-bold text-white tracking-tight">Software Engineering Pipeline</h2>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <h1 className="text-2xl font-semibold text-ink tracking-tight">Software Engineering Pipeline</h1>
+          <p className="text-sm text-ink-muted mt-0.5">
             Manage your applications, recruiter outreach, take-homes, and interview rounds
           </p>
         </div>
@@ -52,8 +81,8 @@ function OpportunitiesPage() {
 function ContactsPage() {
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-bold text-white">Recruiters & Contacts</h2>
-      <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-8 text-center text-slate-400">
+      <h1 className="text-2xl font-semibold text-ink tracking-tight">Recruiters & Contacts</h1>
+      <div className="rounded-xl border border-border bg-surface p-8 text-center text-ink-muted">
         <p className="text-sm">No recruiter contacts discovered yet.</p>
       </div>
     </div>
@@ -65,20 +94,24 @@ export function App() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <BrowserRouter>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route element={<ProtectedRoute />}>
-              <Route element={<AppLayout />}>
-                <Route path="/" element={<DashboardPage />} />
-                <Route path="/opportunities" element={<OpportunitiesPage />} />
-                <Route path="/review" element={<ReviewQueuePage />} />
-                <Route path="/follow-ups" element={<FollowUpsPage />} />
-                <Route path="/contacts" element={<ContactsPage />} />
-                <Route path="/settings" element={<SettingsPage />} />
-              </Route>
-            </Route>
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <ErrorBoundary>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                <Route path="/login" element={<LoginPage />} />
+                <Route element={<ProtectedRoute />}>
+                  <Route element={<AppLayout />}>
+                    <Route path="/" element={<DashboardPage />} />
+                    <Route path="/opportunities" element={<OpportunitiesPage />} />
+                    <Route path="/review" element={<ReviewQueuePage />} />
+                    <Route path="/follow-ups" element={<FollowUpsPage />} />
+                    <Route path="/contacts" element={<ContactsPage />} />
+                    <Route path="/settings" element={<SettingsPage />} />
+                  </Route>
+                </Route>
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </ErrorBoundary>
         </BrowserRouter>
       </AuthProvider>
     </QueryClientProvider>

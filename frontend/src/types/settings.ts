@@ -8,6 +8,11 @@ export interface SettingsData {
   ai_provider: string
 }
 
+export interface UpdateSettingsRequest {
+  timezone?: string
+  is_demo_mode?: boolean
+}
+
 export interface LifecycleActionResponse {
   message: string
   status: string

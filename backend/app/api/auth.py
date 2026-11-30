@@ -63,14 +63,18 @@ async def login(
             detail="Invalid master password",
         )
 
-    # 3. Issue CSRF token & encrypted session cookie
+    # 3. Issue CSRF token & encrypted session cookie (24h default, 30d when keep_signed_in=True)
+    session_ttl = 86400 * 30 if payload.keep_signed_in else 86400
     csrf_token = secrets.token_hex(32)
     session_data = {
         "authenticated": True,
         "csrf_token": csrf_token,
         "ip": client_ip,
     }
-    session_cookie = session_manager.create_session_token(session_data)
+    session_cookie = session_manager.create_session_token(
+        session_data,
+        max_age_seconds=session_ttl,
+    )
 
     # Set secure, HTTP-only, SameSite=Lax cookie
     is_prod = settings.RELAYN_ENV == "production"
@@ -80,7 +84,7 @@ async def login(
         httponly=True,
         secure=is_prod,
         samesite="lax",
-        max_age=86400 * 7,  # 7 days
+        max_age=session_ttl,
     )
 
     state = await get_or_create_installation_state(db)

@@ -29,3 +29,25 @@ async def test_auth_flow_endpoints():
         # 3. Direct access to /api/auth/logout without cookie fails
         res = await client.post("/api/auth/logout")
         assert res.status_code == 401
+
+        # 4. Login accepts keep_signed_in flag and honors 24h vs 30d TTL
+        from app.auth.security import ph
+
+        original_hash = settings.RELAYN_PASSWORD_HASH
+        settings.RELAYN_PASSWORD_HASH = ph.hash("valid_test_password_123")
+        try:
+            res_default = await client.post(
+                "/api/auth/login",
+                json={"password": "valid_test_password_123", "keep_signed_in": False},
+            )
+            assert res_default.status_code == 200
+            assert "Max-Age=86400" in res_default.headers.get("set-cookie", "")
+
+            res_long = await client.post(
+                "/api/auth/login",
+                json={"password": "valid_test_password_123", "keep_signed_in": True},
+            )
+            assert res_long.status_code == 200
+            assert f"Max-Age={86400 * 30}" in res_long.headers.get("set-cookie", "")
+        finally:
+            settings.RELAYN_PASSWORD_HASH = original_hash

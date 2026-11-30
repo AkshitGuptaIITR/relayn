@@ -25,11 +25,11 @@ export function DashboardPage() {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-            <LayoutDashboard className="w-5 h-5 text-indigo-400" />
+          <h1 className="text-2xl font-semibold text-ink tracking-tight flex items-center gap-2">
+            <LayoutDashboard className="w-5 h-5 text-primary" aria-hidden="true" />
             Executive Career Dashboard
-          </h2>
-          <p className="text-xs text-slate-400 mt-1">
+          </h1>
+          <p className="text-sm text-ink-muted mt-1">
             High-level metrics, conversion rates, and true Sankey diagram flow of your job search
           </p>
         </div>

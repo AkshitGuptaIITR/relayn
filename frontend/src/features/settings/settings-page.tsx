@@ -59,17 +59,17 @@ export function SettingsPage() {
   })
 
   if (isLoading || !settings) {
-    return <div className="py-12 text-center text-slate-500 text-sm">Loading settings...</div>
+    return <div className="py-12 text-center text-ink-muted text-sm">Loading settings…</div>
   }
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
       <div>
-        <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-          <SettingsIcon className="w-5 h-5 text-indigo-400" />
+        <h1 className="text-2xl font-semibold text-ink tracking-tight flex items-center gap-2">
+          <SettingsIcon className="w-5 h-5 text-primary" aria-hidden="true" />
           Settings & Mailbox Lifecycle
-        </h2>
-        <p className="text-xs text-slate-400 mt-1">
+        </h1>
+        <p className="text-sm text-ink-muted mt-1">
           Manage your Gmail connection, AI extraction engine, and database retention policies
         </p>
       </div>

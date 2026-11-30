@@ -27,31 +27,31 @@ export function ReviewQueuePage() {
     <div className="space-y-6 max-w-4xl mx-auto">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
-            <FileCheck2 className="w-5 h-5 text-indigo-400" />
+          <h1 className="text-2xl font-semibold text-ink tracking-tight flex items-center gap-2">
+            <FileCheck2 className="w-5 h-5 text-primary" aria-hidden="true" />
             Human Review Queue
-          </h2>
-          <p className="text-xs text-slate-400 mt-1">
+          </h1>
+          <p className="text-sm text-ink-muted mt-1">
             Review ambiguous extractions, role classifications, or uncertain status transitions
           </p>
         </div>
 
-        <span className="text-xs bg-indigo-500/10 text-indigo-400 font-semibold px-2.5 py-1 rounded-full border border-indigo-500/20">
+        <span className="text-xs bg-primary-tint text-primary font-semibold px-2.5 py-1 rounded-full border border-primary-border tabular-nums">
           {proposals.length} Pending
         </span>
       </div>
 
       {isLoading && (
-        <div className="py-12 text-center text-slate-500 text-sm">
-          Loading proposals...
+        <div className="py-12 text-center text-ink-muted text-sm">
+          Loading proposals…
         </div>
       )}
 
       {!isLoading && proposals.length === 0 && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-12 text-center text-slate-400">
-          <Check className="w-8 h-8 text-emerald-400 mx-auto mb-2" />
-          <h3 className="text-sm font-semibold text-white">All caught up!</h3>
-          <p className="text-xs text-slate-500 mt-1">
+        <div className="rounded-xl border border-border bg-surface p-12 text-center text-ink-muted">
+          <Check className="w-8 h-8 text-offer mx-auto mb-2" aria-hidden="true" />
+          <h2 className="text-sm font-semibold text-ink">All caught up!</h2>
+          <p className="text-xs text-ink-muted mt-1">
             There are no ambiguous opportunities or extractions requiring human confirmation.
           </p>
         </div>

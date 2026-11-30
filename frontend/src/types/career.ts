@@ -1,10 +1,14 @@
-export interface Contact {
-  id: string
-  name: string
-  email: string
-  role?: string | null
-  linkedin_url?: string | null
-}
+export type OpportunityType = 'application' | 'lead'
+
+export type OpportunityStatus =
+  | 'lead'
+  | 'applied'
+  | 'screening'
+  | 'interviewing'
+  | 'assessment'
+  | 'offer'
+  | 'rejected'
+  | 'withdrawn'
 
 export type InterviewRoundCategory =
   | 'recruiter_screen'
@@ -15,6 +19,14 @@ export type InterviewRoundCategory =
   | 'hiring_manager'
   | 'behavioral'
   | 'onsite_loop'
+
+export interface Contact {
+  id: string
+  name: string
+  email: string
+  role?: string | null
+  linkedin_url?: string | null
+}
 
 export interface Milestone {
   id: string
@@ -51,8 +63,8 @@ export interface OpportunitySummary {
   company_name: string
   company_domain?: string | null
   role_title: string
-  opportunity_type: 'application' | 'lead'
-  status: 'lead' | 'applied' | 'screening' | 'interviewing' | 'assessment' | 'offer' | 'rejected' | 'withdrawn'
+  opportunity_type: OpportunityType
+  status: OpportunityStatus
   salary_text?: string | null
   location?: string | null
   last_activity_at: string
@@ -65,8 +77,8 @@ export interface OpportunityDetail {
   company_name: string
   company_domain?: string | null
   role_title: string
-  opportunity_type: 'application' | 'lead'
-  status: 'lead' | 'applied' | 'screening' | 'interviewing' | 'assessment' | 'offer' | 'rejected' | 'withdrawn'
+  opportunity_type: OpportunityType
+  status: OpportunityStatus
   salary_text?: string | null
   location?: string | null
   notes?: string | null
@@ -78,12 +90,21 @@ export interface OpportunityDetail {
   events: OpportunityEvent[]
 }
 
+export interface ProposedChanges {
+  company_name?: string | null
+  role_title?: string | null
+  stage?: OpportunityStatus | string | null
+  confidence?: number | null
+  reason?: string | null
+  [key: string]: string | number | boolean | null | undefined
+}
+
 export interface ReviewProposal {
   id: string
   email_message_id: string
   opportunity_id?: string | null
   proposal_type: string
-  proposed_changes: Record<string, any>
+  proposed_changes: ProposedChanges
   status: 'pending' | 'accepted' | 'dismissed'
   created_at: string
 }

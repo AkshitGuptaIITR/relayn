@@ -13,11 +13,12 @@ import {
   MessageSquare,
   User,
   Video,
+  type LucideIcon,
 } from 'lucide-react'
 import { apiClient } from '../../lib/api'
 import type { OpportunityDetail } from '../../types/career'
 
-const ROUND_CATEGORY_LABELS: Record<string, { label: string; icon: any; color: string }> = {
+const ROUND_CATEGORY_LABELS: Record<string, { label: string; icon: LucideIcon; color: string }> = {
   recruiter_screen: { label: 'Recruiter Phone Screen', icon: MessageSquare, color: 'text-purple-400 bg-purple-500/10 border-purple-500/20' },
   technical_screen: { label: 'Technical Phone Screen', icon: Code2, color: 'text-blue-400 bg-blue-500/10 border-blue-500/20' },
   coding_dsa: { label: 'Data Structures & Algorithms', icon: Code2, color: 'text-indigo-400 bg-indigo-500/10 border-indigo-500/20' },
@@ -52,8 +53,8 @@ export function OpportunityDetailView({ opportunityId, onBack }: Props) {
 
   if (isLoading || !opp) {
     return (
-      <div className="py-16 text-center text-slate-500 text-sm">
-        Loading engineering opportunity details...
+      <div className="py-16 text-center text-ink-muted text-sm">
+        Loading engineering opportunity details…
       </div>
     )
   }
@@ -68,12 +69,12 @@ export function OpportunityDetailView({ opportunityId, onBack }: Props) {
       <div className="flex items-center justify-between">
         <button
           onClick={onBack}
-          className="inline-flex items-center text-xs font-semibold text-slate-400 hover:text-white transition cursor-pointer"
+          className="inline-flex items-center text-xs font-semibold text-ink-secondary hover:text-ink transition cursor-pointer"
         >
-          <ArrowLeft className="w-4 h-4 mr-1.5" /> Back to Pipeline
+          <ArrowLeft className="w-4 h-4 mr-1.5" aria-hidden="true" /> Back to Pipeline
         </button>
 
-        <span className="text-xs uppercase font-bold tracking-wider px-3 py-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 text-indigo-400">
+        <span className="text-xs uppercase font-bold tracking-wider px-3 py-1 rounded-full border border-primary-border bg-primary-tint text-primary">
           Stage: {opp.status}
         </span>
       </div>
