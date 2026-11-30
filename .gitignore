@@ -38,3 +38,12 @@ custom_emails.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# Agent skills (restore via: npx skills experimental_install -a antigravity)
+.agents/
+
+# Playwright & SAST scan outputs
+playwright-report/
+test-results/
+static_analysis_semgrep_*/
+static_analysis_codeql_*/
