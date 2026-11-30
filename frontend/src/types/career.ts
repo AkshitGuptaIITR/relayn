@@ -273,6 +273,21 @@ export interface AnalyticsSummary {
   offer_rate: number
 }
 
+export interface SankeyNodeData {
+  id: string
+  label: string
+  column: number
+  count: number
+  tone: 'neutral' | 'primary' | 'interview' | 'offer' | 'warning' | 'danger' | 'muted' | string
+  filter_href?: string | null
+}
+
+export interface SankeyLinkData {
+  source: string
+  target: string
+  value: number
+}
+
 export interface PipelineAnalytics {
   summary: AnalyticsSummary
   funnel_stages: FunnelStage[]
@@ -282,4 +297,6 @@ export interface PipelineAnalytics {
   upcoming_milestones: BriefingMilestone[]
   priority_follow_ups: BriefingFollowUp[]
   recent_activity: BriefingActivity[]
+  sankey_nodes: SankeyNodeData[]
+  sankey_links: SankeyLinkData[]
 }

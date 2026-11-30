@@ -43,6 +43,8 @@ async def test_analytics_funnel_endpoint_honesty_and_math():
             assert empty_data["summary"]["interview_rate"] == 0.0
             assert all(stage["count"] == 0 for stage in empty_data["funnel_stages"])
             assert empty_data["stale_opportunities"] == []
+            assert empty_data["sankey_nodes"] == []
+            assert empty_data["sankey_links"] == []
 
             # 2. Seed realistic mixed opportunities
             now = datetime.datetime.now(datetime.timezone.utc)
@@ -180,5 +182,24 @@ async def test_analytics_funnel_endpoint_honesty_and_math():
             assert data["priority_follow_ups"][0]["is_overdue"] is True
             assert len(data["upcoming_milestones"]) == 1
             assert len(data["recent_activity"]) == 5
+
+            # Sankey flow conservation: entry == outcomes == 5, zero fake ghosted/screen nodes
+            s_nodes = {n["id"]: n for n in data["sankey_nodes"]}
+            s_links = data["sankey_links"]
+            assert all(link["value"] > 0 for link in s_links)
+            assert "outcome_ghosted" not in s_nodes
+            entry_sum = sum(n["count"] for n in s_nodes.values() if n["column"] == 0)
+            outcome_sum = sum(n["count"] for n in s_nodes.values() if n["column"] == 4)
+            assert entry_sum == 5
+            assert outcome_sum == 5
+            for node_id, node in s_nodes.items():
+                inflow = sum(l["value"] for l in s_links if l["target"] == node_id)
+                outflow = sum(l["value"] for l in s_links if l["source"] == node_id)
+                if node["column"] == 0:
+                    assert outflow == node["count"]
+                elif node["column"] == 4:
+                    assert inflow == node["count"]
+                else:
+                    assert inflow == node["count"] == outflow
     finally:
         app.dependency_overrides.pop(require_authenticated_owner, None)

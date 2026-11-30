@@ -252,6 +252,21 @@ class BriefingActivityDTO(BaseModel):
     occurred_at: datetime.datetime
 
 
+class SankeyNodeDTO(BaseModel):
+    id: str
+    label: str
+    column: int
+    count: int
+    tone: str
+    filter_href: str | None = None
+
+
+class SankeyLinkDTO(BaseModel):
+    source: str
+    target: str
+    value: int
+
+
 class AnalyticsSummaryDTO(BaseModel):
     total_opportunities: int
     active_pipeline: int
@@ -279,3 +294,5 @@ class PipelineAnalyticsDTO(BaseModel):
     upcoming_milestones: list[BriefingMilestoneDTO]
     priority_follow_ups: list[BriefingFollowUpDTO]
     recent_activity: list[BriefingActivityDTO]
+    sankey_nodes: list[SankeyNodeDTO] = []
+    sankey_links: list[SankeyLinkDTO] = []

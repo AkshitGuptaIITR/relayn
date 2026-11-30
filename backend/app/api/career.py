@@ -37,6 +37,8 @@ from app.schemas.career import (
     PipelineAnalyticsDTO,
     ResolveReviewProposalRequest,
     ReviewProposalDTO,
+    SankeyLinkDTO,
+    SankeyNodeDTO,
     SourceEmailDTO,
     SourceYieldDTO,
     StaleOpportunityDTO,
@@ -568,6 +570,9 @@ async def get_pipeline_analytics(
     priority_follow_ups: list[BriefingFollowUpDTO] = []
     activity_items: list[BriefingActivityDTO] = []
 
+    sankey_node_counts: dict[str, int] = {}
+    sankey_edge_counts: dict[tuple[str, str], int] = {}
+
     for opp in opps:
         status_counts[opp.status] = status_counts.get(opp.status, 0) + 1
         is_active = opp.status not in {"rejected", "withdrawn"}
@@ -632,6 +637,43 @@ async def get_pipeline_analytics(
                     last_activity_at=last_activity_at,
                 )
             )
+
+        # Build exact, flow-conserving Sankey DAG path for this opportunity
+        entry_node = "entry_lead" if opp.opportunity_type == "lead" else "entry_applied"
+        visited_screen = opp.status == "screening" or bool(
+            event_types & {"screening_invitation", "screening_scheduled"}
+        )
+        visited_assessment = opp.status == "assessment" or bool(
+            event_types & {"technical_assessment_assigned", "technical_assessment_submitted"}
+        )
+        visited_interview = opp.status == "interviewing" or bool(
+            event_types & {"interview_scheduled", "interview_completed"}
+        )
+
+        if opp.status == "offer":
+            outcome_node = "outcome_offer"
+        elif opp.status == "rejected":
+            outcome_node = "outcome_rejected"
+        elif opp.status == "withdrawn":
+            outcome_node = "outcome_withdrawn"
+        elif opp.status in {"lead", "applied", "screening", "assessment"} and days_idle >= 30:
+            outcome_node = "outcome_ghosted"
+        else:
+            outcome_node = "outcome_active"
+
+        path: list[str] = [entry_node]
+        if visited_screen:
+            path.append("stage_screen")
+        if visited_assessment:
+            path.append("stage_assessment")
+        if visited_interview:
+            path.append("stage_interview")
+        path.append(outcome_node)
+
+        for node_id in path:
+            sankey_node_counts[node_id] = sankey_node_counts.get(node_id, 0) + 1
+        for src_id, dst_id in zip(path, path[1:]):
+            sankey_edge_counts[(src_id, dst_id)] = sankey_edge_counts.get((src_id, dst_id), 0) + 1
 
         for m in opp.milestones:
             if m.status == "pending":
@@ -751,6 +793,36 @@ async def get_pipeline_analytics(
     priority_follow_ups.sort(key=lambda item: item.due_date)
     activity_items.sort(key=lambda item: item.occurred_at, reverse=True)
 
+    sankey_catalog: list[tuple[str, str, int, str, str | None]] = [
+        ("entry_applied", "Direct Applications", 0, "neutral", "/opportunities?type=application"),
+        ("entry_lead", "Recruiter Outreach", 0, "primary", "/opportunities?type=lead"),
+        ("stage_screen", "Phone Screen", 1, "primary", "/opportunities?status=screening"),
+        ("stage_assessment", "Assessment / OA", 2, "primary", "/opportunities?status=assessment"),
+        ("stage_interview", "Interview Loop", 3, "interview", "/opportunities?status=interviewing"),
+        ("outcome_active", "In Progress", 4, "neutral", "/opportunities?status=active"),
+        ("outcome_offer", "Offers Received", 4, "offer", "/opportunities?status=offer"),
+        ("outcome_ghosted", "Ghosted (30d+)", 4, "warning", "/opportunities?status=active"),
+        ("outcome_rejected", "Rejected", 4, "danger", "/opportunities?status=rejected"),
+        ("outcome_withdrawn", "Withdrawn", 4, "muted", "/opportunities?status=withdrawn"),
+    ]
+    sankey_nodes = [
+        SankeyNodeDTO(
+            id=node_id,
+            label=label,
+            column=column,
+            count=sankey_node_counts[node_id],
+            tone=tone,
+            filter_href=filter_href,
+        )
+        for node_id, label, column, tone, filter_href in sankey_catalog
+        if sankey_node_counts.get(node_id, 0) > 0
+    ]
+    sankey_links = [
+        SankeyLinkDTO(source=src_id, target=dst_id, value=value)
+        for (src_id, dst_id), value in sorted(sankey_edge_counts.items())
+        if value > 0
+    ]
+
     return PipelineAnalyticsDTO(
         summary=AnalyticsSummaryDTO(
             total_opportunities=total,
@@ -776,4 +848,6 @@ async def get_pipeline_analytics(
         upcoming_milestones=upcoming_milestones[:6],
         priority_follow_ups=priority_follow_ups[:6],
         recent_activity=activity_items[:6],
+        sankey_nodes=sankey_nodes,
+        sankey_links=sankey_links,
     )

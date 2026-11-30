@@ -334,7 +334,7 @@ Use this checklist to pick exactly what we should implement next.
    - `[ ]` **Optional:** Light default + Dark theme toggle via CSS custom properties.
 3. **Dashboard & Sankey Strategy (from Section 2.3):**
    - `[x]` **Option S1 (Recommended):** Actionable Overview (*Today's Briefing + Priority Actions*) + Honest Cumulative Stage Funnel + Source Conversion + Stale/Ghosted Watchlist.
-   - `[ ]` **Option S2:** Add backend `/api/career/analytics/funnel` from `OpportunityEvent` history and render a **true** responsive, click-to-filter Sankey (no fake multipliers/0-ribbons).
+   - `[x]` **Option S2:** Add backend `/api/career/analytics/funnel` from `OpportunityEvent` history and render a **true** responsive, click-to-filter Sankey (no fake multipliers/0-ribbons).
    - `[ ]` **Option S3:** Weekly Applications Over Time chart (`REQUIREMENTS.md:422`).
 4. **Backend Scope:**
    - `[x]` **Frontend + Targeted Backend API Additions (Recommended):** Add `/contacts`, `/follow-ups`, `/analytics/funnel`, `PATCH /opportunities/:id`, review email evidence, and real `SettingsResponse` fields.
@@ -359,7 +359,7 @@ Use this checklist to pick exactly what we should implement next.
 
 #### Phase 3: Dashboard & Honest Pipeline Analytics (P0/P1)
 - `[x]` **3.1 Reframe `DashboardPage` around Daily Career Action**: Move `SyncControlPanel` job metrics to Settings and keep a compact top sync bar (`Last synced · Sync now` + error surface + invalidation of `['opportunities']` & `['review-proposals']`). Add **Daily Briefing / Today's Priority Actions** (today's interviews, overdue follow-ups, pending reviews) and First-Run Onboarding empty state.
-- `[x]` **3.2 Replace/Rebuild `TrueSankeyDiagram` & `PipelineAnalyticsDashboard` (Option S1)**: Delete fake `Math.max` / multiplier logic (`true-sankey-diagram.tsx:60-122`); fix `interviewRate` (`include offer`) and add `withdrawn`; build honest Cumulative Stage Progression Funnel + Source Conversion + clickable Stale/Ghosted Watchlist backed by `GET /api/career/analytics/funnel` with responsive sizing and accessible keyboard/table support.
+- `[x]` **3.2 Replace/Rebuild `TrueSankeyDiagram` & `PipelineAnalyticsDashboard` (Option S1 + S2)**: Delete fake `Math.max` / multiplier logic (`true-sankey-diagram.tsx:60-122`); fix `interviewRate` (`include offer`) and add `withdrawn`; build honest Cumulative Stage Progression Funnel + Source Conversion + clickable Stale/Ghosted Watchlist + responsive flow-conserving `PipelineSankeyDiagram` (`d3-sankey`, event-backed DAG, click-to-filter & flow table) backed by `GET /api/career/analytics/funnel` with accessible keyboard/table support.
 
 #### Phase 4: Opportunities, Detail & Contacts (P0/P1)
 - `[x]` **4.1 Deep-linked `OpportunitiesPage` (`opportunity-list.tsx`)**: Route `/opportunities/:id` + URL search params (`?type=`, `?status=`, `?q=`); separate/tab **Applications** vs **Opportunities & Leads**; add search, sort, Table/Card view toggle; convert `<div onClick>` to accessible `<Link>`; remove `'company.com'` fallback.

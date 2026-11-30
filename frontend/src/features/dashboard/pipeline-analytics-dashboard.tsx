@@ -1,3 +1,4 @@
+import { Suspense, lazy, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Bar,
@@ -9,12 +10,18 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, BarChart3, GitFork } from 'lucide-react'
 import { useAuth } from '../../app/use-auth'
+import { cn } from '../../lib/cn'
 import { formatDate, formatNumber, formatPercent } from '../../lib/format'
 import type { OpportunityStatus, PipelineAnalytics } from '../../types/career'
 import { Badge } from '../../components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card'
+import { Skeleton } from '../../components/ui/skeleton'
+
+const PipelineSankeyDiagram = lazy(() =>
+  import('./pipeline-sankey-diagram').then((mod) => ({ default: mod.PipelineSankeyDiagram })),
+)
 
 interface Props {
   analytics: PipelineAnalytics
@@ -42,9 +49,17 @@ const FUNNEL_COLORS: Record<string, string> = {
 export function PipelineAnalyticsDashboard({ analytics }: Props) {
   const { auth } = useAuth()
   const timeZone = auth?.timezone || 'UTC'
+  const [chartView, setChartView] = useState<'funnel' | 'sankey'>('funnel')
 
-  const { summary, funnel_stages, status_distribution, source_yield, stale_opportunities } =
-    analytics
+  const {
+    summary,
+    funnel_stages,
+    status_distribution,
+    source_yield,
+    stale_opportunities,
+    sankey_nodes,
+    sankey_links,
+  } = analytics
 
   const chartData = status_distribution.map((item) => ({
     name: item.label,
@@ -55,7 +70,7 @@ export function PipelineAnalyticsDashboard({ analytics }: Props) {
 
   return (
     <section aria-labelledby="analytics-heading" className="space-y-6">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <h2 id="analytics-heading" className="text-lg font-semibold tracking-tight text-ink">
             Pipeline Conversion & Health
@@ -65,21 +80,78 @@ export function PipelineAnalyticsDashboard({ analytics }: Props) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="primary" dot>
-            Screen rate: {formatPercent(summary.screen_rate)}
-          </Badge>
-          <Badge variant="interview" dot>
-            Interview rate: {formatPercent(summary.interview_rate)}
-          </Badge>
-          <Badge variant={summary.offers_count > 0 ? 'offer' : 'neutral'} dot>
-            Offer rate: {formatPercent(summary.offer_rate)}
-          </Badge>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="primary" dot>
+              Screen rate: {formatPercent(summary.screen_rate)}
+            </Badge>
+            <Badge variant="interview" dot>
+              Interview rate: {formatPercent(summary.interview_rate)}
+            </Badge>
+            <Badge variant={summary.offers_count > 0 ? 'offer' : 'neutral'} dot>
+              Offer rate: {formatPercent(summary.offer_rate)}
+            </Badge>
+          </div>
+
+          <div
+            role="group"
+            aria-label="Pipeline chart view"
+            className="inline-flex items-center rounded-lg border border-border bg-rail p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={chartView === 'funnel'}
+              onClick={() => setChartView('funnel')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                chartView === 'funnel'
+                  ? 'bg-surface text-ink shadow-xs'
+                  : 'text-ink-secondary hover:text-ink',
+              )}
+            >
+              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+              Funnel
+            </button>
+            <button
+              type="button"
+              aria-pressed={chartView === 'sankey'}
+              onClick={() => setChartView('sankey')}
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                chartView === 'sankey'
+                  ? 'bg-surface text-ink shadow-xs'
+                  : 'text-ink-secondary hover:text-ink',
+              )}
+            >
+              <GitFork className="h-3.5 w-3.5" aria-hidden="true" />
+              Sankey Flow
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Row 1: Cumulative Stage Funnel + Current Stage Distribution */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+      {chartView === 'sankey' ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Opportunity Flow Path (Sankey)</CardTitle>
+            <CardDescription>
+              Exact 1:1 conservation of tracked opportunities flowing from entry through recorded
+              milestones to current outcomes.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Suspense fallback={<Skeleton className="h-[380px] w-full rounded-lg" />}>
+              <PipelineSankeyDiagram
+                nodes={sankey_nodes ?? []}
+                links={sankey_links ?? []}
+                totalOpportunities={summary.total_opportunities}
+              />
+            </Suspense>
+          </CardContent>
+        </Card>
+      ) : (
+        /* Row 1: Cumulative Stage Funnel + Current Stage Distribution */
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <Card className="lg:col-span-6">
           <CardHeader>
             <CardTitle>Cumulative Stage Progression</CardTitle>
@@ -199,6 +271,7 @@ export function PipelineAnalyticsDashboard({ analytics }: Props) {
           </CardContent>
         </Card>
       </div>
+      )}
 
       {/* Row 2: Channel Yield Comparison + Stale / Ghosted Watchlist */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
