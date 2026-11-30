@@ -1,3 +1,4 @@
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +28,28 @@ from app.schemas.settings import (
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 
+def _build_settings_response(
+    state: InstallationState | None,
+    mailbox: MailboxAccount | None,
+) -> SettingsResponse:
+    ai_provider = settings.AI_PROVIDER
+    has_gemini_key = bool(settings.GEMINI_API_KEY)
+    ai_model = settings.GEMINI_MODEL if ai_provider == "gemini" else "deterministic-fixtures"
+    return SettingsResponse(
+        timezone=state.timezone if state else settings.RELAYN_TIMEZONE,
+        is_demo_mode=state.is_demo_mode if state else False,
+        is_setup_completed=state.is_setup_completed if state else True,
+        mailbox_email=mailbox.email_address if mailbox else None,
+        sync_status=mailbox.sync_status if mailbox else "idle",
+        has_google_credentials=bool(mailbox and mailbox.encrypted_credentials),
+        google_oauth_configured=bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET),
+        ai_provider=ai_provider,
+        ai_model=ai_model,
+        ai_framework="pydantic-ai",
+        has_gemini_api_key=has_gemini_key,
+    )
+
+
 @router.get("", response_model=SettingsResponse)
 async def get_settings(
     session: dict = Depends(require_authenticated_owner),
@@ -39,15 +62,7 @@ async def get_settings(
     mb_res = await db.execute(select(MailboxAccount).limit(1))
     mailbox = mb_res.scalar_one_or_none()
 
-    return SettingsResponse(
-        timezone=state.timezone if state else settings.RELAYN_TIMEZONE,
-        is_demo_mode=state.is_demo_mode if state else False,
-        is_setup_completed=state.is_setup_completed if state else True,
-        mailbox_email=mailbox.email_address if mailbox else None,
-        sync_status=mailbox.sync_status if mailbox else "idle",
-        has_google_credentials=bool(mailbox and mailbox.encrypted_credentials),
-        ai_provider="pydantic-ai",
-    )
+    return _build_settings_response(state, mailbox)
 
 
 @router.patch("", response_model=SettingsResponse)
@@ -64,7 +79,16 @@ async def update_settings(
         db.add(state)
 
     if payload.timezone is not None:
-        state.timezone = payload.timezone
+        tz_name = payload.timezone.strip()
+        try:
+            ZoneInfo(tz_name)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Invalid IANA timezone: {tz_name}",
+            )
+        state.timezone = tz_name
+
     if payload.is_demo_mode is not None:
         state.is_demo_mode = payload.is_demo_mode
 
@@ -74,15 +98,7 @@ async def update_settings(
     mb_res = await db.execute(select(MailboxAccount).limit(1))
     mailbox = mb_res.scalar_one_or_none()
 
-    return SettingsResponse(
-        timezone=state.timezone,
-        is_demo_mode=state.is_demo_mode,
-        is_setup_completed=state.is_setup_completed,
-        mailbox_email=mailbox.email_address if mailbox else None,
-        sync_status=mailbox.sync_status if mailbox else "idle",
-        has_google_credentials=bool(mailbox and mailbox.encrypted_credentials),
-        ai_provider="pydantic-ai",
-    )
+    return _build_settings_response(state, mailbox)
 
 
 @router.post("/disconnect", response_model=LifecycleActionResponse)

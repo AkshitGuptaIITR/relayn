@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import require_authenticated_owner
@@ -63,3 +63,20 @@ async def get_sync_and_job_status(
         failed_jobs=status_counts.get("failed", 0),
         total_messages=msg_count,
     )
+
+
+@router.post("/retry-failed")
+async def retry_failed_jobs(
+    session: dict = Depends(require_authenticated_owner),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Re-queues all failed background jobs for immediate worker processing."""
+    stmt = (
+        update(Job)
+        .where(Job.status == "failed")
+        .values(status="queued", attempts=0, last_error=None, lease_token=None, leased_until=None)
+    )
+    res = await db.execute(stmt)
+    await db.commit()
+    retried = res.rowcount or 0
+    return {"message": f"Re-queued {retried} failed job(s).", "retried": retried}

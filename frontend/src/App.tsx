@@ -1,5 +1,5 @@
-import { lazy, Suspense, useState } from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from './app/auth-context'
 import { AppLayout } from './app/app-layout'
@@ -27,6 +27,9 @@ const ReviewQueuePage = lazy(() =>
 const FollowUpsPage = lazy(() =>
   import('./features/followups/follow-ups-page').then((m) => ({ default: m.FollowUpsPage }))
 )
+const ContactsPage = lazy(() =>
+  import('./features/contacts/contacts-page').then((m) => ({ default: m.ContactsPage }))
+)
 const SettingsPage = lazy(() =>
   import('./features/settings/settings-page').then((m) => ({ default: m.SettingsPage }))
 )
@@ -51,40 +54,24 @@ function RouteFallback() {
 }
 
 function OpportunitiesPage() {
-  const [selectedOppId, setSelectedOppId] = useState<string | null>(null)
+  const { opportunityId } = useParams<{ opportunityId: string }>()
 
-  if (selectedOppId) {
-    return (
-      <OpportunityDetailView
-        opportunityId={selectedOppId}
-        onBack={() => setSelectedOppId(null)}
-      />
-    )
+  if (opportunityId) {
+    return <OpportunityDetailView opportunityId={opportunityId} />
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-ink tracking-tight">Software Engineering Pipeline</h1>
-          <p className="text-sm text-ink-muted mt-0.5">
-            Manage your applications, recruiter outreach, take-homes, and interview rounds
-          </p>
-        </div>
+    <div className="mx-auto max-w-6xl space-y-6">
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink text-balance">
+          Opportunities & Pipeline
+        </h1>
+        <p className="mt-1 text-sm text-ink-muted">
+          Track formal applications separately from inbound recruiter leads and interview loops.
+        </p>
       </div>
 
-      <OpportunityList onSelectOpportunity={(id) => setSelectedOppId(id)} />
-    </div>
-  )
-}
-
-function ContactsPage() {
-  return (
-    <div className="space-y-4">
-      <h1 className="text-2xl font-semibold text-ink tracking-tight">Recruiters & Contacts</h1>
-      <div className="rounded-xl border border-border bg-surface p-8 text-center text-ink-muted">
-        <p className="text-sm">No recruiter contacts discovered yet.</p>
-      </div>
+      <OpportunityList />
     </div>
   )
 }
@@ -102,6 +89,7 @@ export function App() {
                   <Route element={<AppLayout />}>
                     <Route path="/" element={<DashboardPage />} />
                     <Route path="/opportunities" element={<OpportunitiesPage />} />
+                    <Route path="/opportunities/:opportunityId" element={<OpportunitiesPage />} />
                     <Route path="/review" element={<ReviewQueuePage />} />
                     <Route path="/follow-ups" element={<FollowUpsPage />} />
                     <Route path="/contacts" element={<ContactsPage />} />

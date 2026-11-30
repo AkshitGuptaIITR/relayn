@@ -1,330 +1,741 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
-  Building2,
   Calendar,
-  Clock,
-  Code2,
-  Cpu,
-  DollarSign,
+  Check,
+  Edit3,
   ExternalLink,
   Mail,
   MapPin,
-  MessageSquare,
-  User,
+  RefreshCw,
   Video,
-  type LucideIcon,
+  X,
 } from 'lucide-react'
+import { useAuth } from '../../app/use-auth'
 import { apiClient } from '../../lib/api'
-import type { OpportunityDetail } from '../../types/career'
-
-const ROUND_CATEGORY_LABELS: Record<string, { label: string; icon: LucideIcon; color: string }> = {
-  recruiter_screen: { label: 'Recruiter Phone Screen', icon: MessageSquare, color: 'text-purple-400 bg-purple-500/10 border-purple-500/20' },
-  technical_screen: { label: 'Technical Phone Screen', icon: Code2, color: 'text-blue-400 bg-blue-500/10 border-blue-500/20' },
-  coding_dsa: { label: 'Data Structures & Algorithms', icon: Code2, color: 'text-indigo-400 bg-indigo-500/10 border-indigo-500/20' },
-  system_design: { label: 'Distributed Systems & Architecture', icon: Cpu, color: 'text-cyan-400 bg-cyan-500/10 border-cyan-500/20' },
-  take_home_review: { label: 'Take-home Assignment Review', icon: Code2, color: 'text-amber-400 bg-amber-500/10 border-amber-500/20' },
-  hiring_manager: { label: 'Hiring Manager Round', icon: User, color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' },
-  behavioral: { label: 'Values & Behavioral', icon: User, color: 'text-rose-400 bg-rose-500/10 border-rose-500/20' },
-  onsite_loop: { label: 'Full Onsite / Virtual Panel Loop', icon: Building2, color: 'text-fuchsia-400 bg-fuchsia-500/10 border-fuchsia-500/20' },
-}
+import {
+  buildGmailThreadUrl,
+  formatDate,
+  formatDateTime,
+  formatNumber,
+  sanitizeExternalUrl,
+} from '../../lib/format'
+import { queryKeys } from '../../lib/query-keys'
+import {
+  ALL_STATUS_OPTIONS,
+  ROUND_CATEGORY_META,
+  STAGE_META,
+  TYPE_LABELS,
+} from '../../lib/stage-meta'
+import type {
+  OpportunityDetail,
+  OpportunityStatus,
+  OpportunityType,
+  UpdateOpportunityPayload,
+} from '../../types/career'
+import { Alert } from '../../components/ui/alert'
+import { Badge } from '../../components/ui/badge'
+import { Button } from '../../components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card'
+import { Input } from '../../components/ui/input'
+import { Select } from '../../components/ui/select'
+import { Skeleton } from '../../components/ui/skeleton'
 
 interface Props {
   opportunityId: string
-  onBack: () => void
 }
 
-export function OpportunityDetailView({ opportunityId, onBack }: Props) {
+export function OpportunityDetailView({ opportunityId }: Props) {
   const queryClient = useQueryClient()
+  const { auth } = useAuth()
+  const timeZone = auth?.timezone || 'UTC'
 
-  const { data: opp, isLoading } = useQuery<OpportunityDetail>({
-    queryKey: ['opportunity', opportunityId],
+  const [isEditing, setIsEditing] = useState(false)
+  const [editStatus, setEditStatus] = useState<OpportunityStatus>('applied')
+  const [editType, setEditType] = useState<OpportunityType>('application')
+  const [editRole, setEditRole] = useState('')
+  const [editLocation, setEditLocation] = useState('')
+  const [editSalary, setEditSalary] = useState('')
+  const [editNotes, setEditNotes] = useState('')
+
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null)
+  const [resolvingTaskKey, setResolvingTaskKey] = useState<string | null>(null)
+
+  const {
+    data: opp,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery<OpportunityDetail>({
+    queryKey: queryKeys.opportunity(opportunityId),
     queryFn: () => apiClient<OpportunityDetail>(`/api/career/opportunities/${opportunityId}`),
   })
 
-  const resolveTaskMutation = useMutation({
-    mutationFn: ({ taskId, action }: { taskId: string; action: string }) =>
-      apiClient(`/api/career/follow-ups/${taskId}/resolve?action=${action}`, { method: 'POST' }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['opportunity', opportunityId] })
-      queryClient.invalidateQueries({ queryKey: ['opportunities'] })
+  const startEditing = () => {
+    if (!opp) return
+    setEditStatus(opp.status)
+    setEditType(opp.opportunity_type)
+    setEditRole(opp.role_title)
+    setEditLocation(opp.location ?? '')
+    setEditSalary(opp.salary_text ?? '')
+    setEditNotes(opp.notes ?? '')
+    setActionError(null)
+    setActionSuccess(null)
+    setIsEditing(true)
+  }
+
+  const updateOpportunityMutation = useMutation({
+    mutationFn: (payload: UpdateOpportunityPayload) =>
+      apiClient<OpportunityDetail>(`/api/career/opportunities/${opportunityId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.opportunity(opportunityId), updated)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.opportunities })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.analyticsFunnel })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.contacts })
+      setIsEditing(false)
+      setActionError(null)
+      setActionSuccess('Opportunity updated and logged to timeline.')
+    },
+    onError: (err) => {
+      setActionError(err instanceof Error ? err.message : 'Unable to save changes.')
     },
   })
 
-  if (isLoading || !opp) {
+  const resolveTaskMutation = useMutation({
+    mutationFn: ({
+      taskId,
+      action,
+    }: {
+      taskId: string
+      action: 'completed' | 'dismissed'
+    }) =>
+      apiClient(`/api/career/follow-ups/${taskId}/resolve?action=${action}`, { method: 'POST' }),
+    onMutate: ({ taskId, action }) => {
+      setActionError(null)
+      setResolvingTaskKey(`${taskId}:${action}`)
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.opportunity(opportunityId) })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.opportunities })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.analyticsFunnel })
+      void queryClient.invalidateQueries({ queryKey: queryKeys.followUps })
+    },
+    onError: (err) => {
+      setActionError(err instanceof Error ? err.message : 'Unable to update follow-up task.')
+    },
+    onSettled: () => {
+      setResolvingTaskKey(null)
+    },
+  })
+
+  const handleSaveEdit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!opp) return
+    if (!editRole.trim()) {
+      setActionError('Role title cannot be empty.')
+      return
+    }
+    updateOpportunityMutation.mutate({
+      status: editStatus,
+      opportunity_type: editType,
+      role_title: editRole.trim(),
+      location: editLocation,
+      salary_text: editSalary,
+      notes: editNotes,
+      expected_version: opp.record_version,
+    })
+  }
+
+  if (isLoading) {
     return (
-      <div className="py-16 text-center text-ink-muted text-sm">
-        Loading engineering opportunity details…
+      <div
+        className="mx-auto max-w-5xl space-y-6"
+        role="status"
+        aria-live="polite"
+        aria-label="Loading opportunity details"
+      >
+        <Skeleton className="h-8 w-44" />
+        <Skeleton className="h-32 w-full" />
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <Skeleton className="h-72 w-full lg:col-span-7" />
+          <Skeleton className="h-72 w-full lg:col-span-5" />
+        </div>
       </div>
     )
   }
 
-  // Filter out SWE interview rounds vs deadlines
+  if (isError || !opp) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-4 py-6">
+        <Link
+          to="/opportunities"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-secondary hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>Back to pipeline</span>
+        </Link>
+        <Alert
+          variant="danger"
+          title="Could not load opportunity details"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void refetch()}
+              leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+            >
+              Retry
+            </Button>
+          }
+        >
+          {error instanceof Error ? error.message : 'Opportunity record could not be loaded.'}
+        </Alert>
+      </div>
+    )
+  }
+
+  const stageMeta = STAGE_META[opp.status] ?? { label: opp.status, variant: 'neutral' as const }
   const interviewRounds = opp.milestones.filter((m) => m.milestone_type === 'interview')
   const assessmentsAndDeadlines = opp.milestones.filter((m) => m.milestone_type !== 'interview')
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
-      {/* Header Bar */}
-      <div className="flex items-center justify-between">
-        <button
-          onClick={onBack}
-          className="inline-flex items-center text-xs font-semibold text-ink-secondary hover:text-ink transition cursor-pointer"
+    <div className="mx-auto max-w-5xl space-y-6">
+      {/* Top Breadcrumb & Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          to="/opportunities"
+          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1 text-sm font-medium text-ink-secondary transition-colors hover:bg-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
-          <ArrowLeft className="w-4 h-4 mr-1.5" aria-hidden="true" /> Back to Pipeline
-        </button>
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>Back to pipeline</span>
+        </Link>
 
-        <span className="text-xs uppercase font-bold tracking-wider px-3 py-1 rounded-full border border-primary-border bg-primary-tint text-primary">
-          Stage: {opp.status}
-        </span>
-      </div>
-
-      {/* Main Info Card */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 text-indigo-400 text-sm font-semibold mb-1">
-              <Building2 className="w-4 h-4" />
-              <span>{opp.company_name}</span>
-            </div>
-            <h2 className="text-2xl font-bold text-white tracking-tight">{opp.role_title}</h2>
-            <p className="text-xs text-slate-400 mt-1">
-              Type: <span className="capitalize font-medium text-slate-200">{opp.opportunity_type}</span>
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            {opp.salary_text && (
-              <div className="px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 font-semibold flex items-center">
-                <DollarSign className="w-3.5 h-3.5 mr-1" />
-                {opp.salary_text}
-              </div>
-            )}
-            {opp.location && (
-              <div className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 flex items-center">
-                <MapPin className="w-3.5 h-3.5 mr-1 text-slate-400" />
-                {opp.location}
-              </div>
-            )}
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={opp.provenance === 'manual' ? 'primary' : 'neutral'}>
+            {opp.provenance === 'manual'
+              ? 'Manually edited'
+              : opp.provenance === 'confirmed'
+              ? 'Confirmed'
+              : 'Auto-extracted'}
+          </Badge>
+          <Badge variant={stageMeta.variant} dot>
+            {stageMeta.label}
+          </Badge>
+          {!isEditing && (
+            <Button
+              variant="secondary"
+              size="sm"
+              leftIcon={<Edit3 className="h-3.5 w-3.5" />}
+              onClick={startEditing}
+            >
+              Edit
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* Grid: Interview Rounds & Follow-ups */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* SWE Interview Rounds Section */}
-        <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Video className="w-4 h-4 text-cyan-400" />
-              Software Engineering Interview Rounds
-            </h3>
-            <span className="text-xs text-cyan-400 font-medium bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20">
-              {interviewRounds.length} round{interviewRounds.length === 1 ? '' : 's'}
-            </span>
+      {actionError && (
+        <Alert variant="danger" onDismiss={() => setActionError(null)}>
+          {actionError}
+        </Alert>
+      )}
+      {actionSuccess && (
+        <Alert variant="success" onDismiss={() => setActionSuccess(null)}>
+          {actionSuccess}
+        </Alert>
+      )}
+
+      {/* Main Summary Card */}
+      <Card>
+        <CardContent className="space-y-4">
+          <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2 text-sm text-ink-secondary">
+                <span className="font-semibold text-primary">{opp.company_name}</span>
+                {opp.company_domain && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-ink-muted">{opp.company_domain}</span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span>{TYPE_LABELS[opp.opportunity_type] ?? opp.opportunity_type}</span>
+              </div>
+
+              <h1 className="text-2xl font-semibold tracking-tight text-ink text-balance">
+                {opp.role_title}
+              </h1>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {opp.salary_text && (
+                <Badge variant="offer" dot>
+                  {opp.salary_text}
+                </Badge>
+              )}
+              {opp.location && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-subtle px-3 py-1 text-xs font-medium text-ink-secondary">
+                  <MapPin className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                  <span>{opp.location}</span>
+                </span>
+              )}
+            </div>
           </div>
 
-          {interviewRounds.length === 0 ? (
-            <p className="text-xs text-slate-500 py-4 text-center">
-              No interview rounds scheduled yet.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              {interviewRounds.map((round) => {
-                const categoryMeta =
-                  (round.round_category && ROUND_CATEGORY_LABELS[round.round_category]) ||
-                  ROUND_CATEGORY_LABELS.technical_screen
+          {opp.notes && !isEditing && (
+            <div className="rounded-lg border border-border bg-subtle px-4 py-3 text-sm text-ink-secondary leading-relaxed">
+              <span className="font-medium text-ink">Notes: </span>
+              {opp.notes}
+            </div>
+          )}
 
-                const CategoryIcon = categoryMeta.icon
+          {isEditing && (
+            <form onSubmit={handleSaveEdit} className="space-y-4 border-t border-border pt-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Input
+                  label="Role Title"
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value)}
+                  required
+                />
+                <Select
+                  label="Current Stage"
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as OpportunityStatus)}
+                  options={ALL_STATUS_OPTIONS}
+                />
+                <Select
+                  label="Opportunity Type"
+                  value={editType}
+                  onChange={(e) => setEditType(e.target.value as OpportunityType)}
+                  options={[
+                    { value: 'application', label: 'Application' },
+                    { value: 'lead', label: 'Recruiter Lead' },
+                  ]}
+                />
+                <Input
+                  label="Location"
+                  value={editLocation}
+                  onChange={(e) => setEditLocation(e.target.value)}
+                  placeholder="e.g. Seattle / Remote…"
+                />
+                <Input
+                  label="Compensation"
+                  value={editSalary}
+                  onChange={(e) => setEditSalary(e.target.value)}
+                  placeholder="e.g. $210,000 base…"
+                />
+              </div>
 
-                return (
-                  <div
-                    key={round.id}
-                    className="bg-slate-950 border border-slate-800/80 rounded-lg p-4 space-y-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="w-6 h-6 rounded-md bg-slate-900 border border-slate-800 flex items-center justify-center text-xs font-bold text-indigo-400">
-                          {round.round_number || 1}
-                        </span>
-                        <div>
-                          <div className="text-sm font-semibold text-white">{round.title}</div>
-                          <span
-                            className={`inline-flex items-center text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded border mt-0.5 ${categoryMeta.color}`}
-                          >
-                            <CategoryIcon className="w-3 h-3 mr-1" />
-                            {categoryMeta.label}
-                          </span>
+              <div className="space-y-1.5">
+                <label htmlFor="opp-notes" className="block text-sm font-medium text-ink">
+                  Personal Notes
+                </label>
+                <textarea
+                  id="opp-notes"
+                  rows={3}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="Interview focus, recruiter preferences, compensation notes…"
+                  className="block w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setIsEditing(false)}
+                  disabled={updateOpportunityMutation.isPending}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  isLoading={updateOpportunityMutation.isPending}
+                  loadingText="Saving…"
+                >
+                  Save changes
+                </Button>
+              </div>
+            </form>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Main Content Grid */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left Column: Interview Rounds, Deadlines & Source Emails */}
+        <div className="space-y-6 lg:col-span-7">
+          <Card>
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle>Interview Rounds & Deadlines</CardTitle>
+                <CardDescription>
+                  Structured software engineering loops, prep guidance, and links.
+                </CardDescription>
+              </div>
+              <Badge variant={interviewRounds.length > 0 ? 'interview' : 'neutral'} dot>
+                {formatNumber(interviewRounds.length)} round{interviewRounds.length === 1 ? '' : 's'}
+              </Badge>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {interviewRounds.length === 0 ? (
+                <p className="py-4 text-center text-sm text-ink-muted">
+                  No interview rounds scheduled yet.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {interviewRounds.map((round) => {
+                    const catMeta = round.round_category
+                      ? ROUND_CATEGORY_META[round.round_category]
+                      : null
+                    const safeMeetingUrl = sanitizeExternalUrl(round.meeting_url)
+                    const scheduleLabel = round.scheduled_at
+                      ? formatDateTime(round.scheduled_at, timeZone)
+                      : round.scheduled_date
+                      ? formatDate(round.scheduled_date, timeZone)
+                      : null
+
+                    return (
+                      <div
+                        key={round.id}
+                        className="rounded-xl border border-border bg-subtle p-4 space-y-3"
+                      >
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-2">
+                              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface text-xs font-semibold text-ink tabular-nums">
+                                {round.round_number || 1}
+                              </span>
+                              <h3 className="text-sm font-semibold text-ink">{round.title}</h3>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {catMeta && (
+                                <Badge variant={catMeta.variant}>{catMeta.label}</Badge>
+                              )}
+                              {round.is_time_uncertain && (
+                                <Badge variant="warning">Time pending</Badge>
+                              )}
+                            </div>
+                          </div>
+
+                          {scheduleLabel && (
+                            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-secondary tabular-nums shrink-0">
+                              <Calendar className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                              <span>{scheduleLabel}</span>
+                            </div>
+                          )}
                         </div>
-                      </div>
 
-                      {round.scheduled_date && (
-                        <div className="text-right text-xs">
-                          <div className="text-slate-200 font-medium flex items-center justify-end">
-                            <Calendar className="w-3.5 h-3.5 mr-1 text-slate-400" />
-                            {round.scheduled_date}
+                        {round.prep_notes && (
+                          <div className="rounded-lg border border-border bg-surface px-3 py-2.5 text-xs text-ink-secondary leading-relaxed">
+                            <span className="font-semibold text-ink">Prep focus: </span>
+                            {round.prep_notes}
+                          </div>
+                        )}
+
+                        {safeMeetingUrl && (
+                          <div>
+                            <a
+                              href={safeMeetingUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-interview-border bg-interview-tint px-3 py-1.5 text-xs font-medium text-interview transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interview"
+                            >
+                              <Video className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Join interview call</span>
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            </a>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
+              {assessmentsAndDeadlines.length > 0 && (
+                <div className="space-y-2 border-t border-border pt-4">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
+                    Assessments & Deadlines
+                  </h3>
+                  <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
+                    {assessmentsAndDeadlines.map((a) => {
+                      const deadlineLabel = a.scheduled_at
+                        ? formatDateTime(a.scheduled_at, timeZone)
+                        : formatDate(a.scheduled_date, timeZone)
+                      return (
+                        <li
+                          key={a.id}
+                          className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
+                        >
+                          <span className="text-ink">{a.title}</span>
+                          <span className="text-xs font-medium text-warning tabular-nums shrink-0">
+                            {deadlineLabel}
+                          </span>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Source Email Evidence & Open in Gmail */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Source Email Evidence</CardTitle>
+              <CardDescription>
+                Original messages linked to this opportunity with direct Gmail thread links.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              {opp.source_emails.length === 0 ? (
+                <div className="px-5 py-8 text-center text-sm text-ink-muted">
+                  No source email records linked yet.
+                </div>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {opp.source_emails.map((email) => {
+                    const gmailUrl = buildGmailThreadUrl(email.gmail_thread_id)
+                    return (
+                      <li key={email.id} className="p-5 space-y-2.5">
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Badge variant={email.direction === 'outbound' ? 'primary' : 'neutral'}>
+                                {email.direction === 'outbound' ? 'Sent' : 'Received'}
+                              </Badge>
+                              <span className="text-xs text-ink-muted tabular-nums">
+                                {formatDateTime(email.sent_at, timeZone)}
+                              </span>
+                            </div>
+                            <h3 className="mt-1.5 text-sm font-semibold text-ink">
+                              {email.subject || '(No subject)'}
+                            </h3>
+                            <p className="text-xs text-ink-muted truncate">{email.sender}</p>
+                          </div>
+
+                          {gmailUrl && (
+                            <a
+                              href={gmailUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            >
+                              <Mail className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
+                              <span>Open in Gmail</span>
+                              <ExternalLink className="h-3 w-3 text-ink-muted" aria-hidden="true" />
+                            </a>
+                          )}
+                        </div>
+
+                        {(email.classification_evidence || email.snippet) && (
+                          <blockquote className="rounded-lg border border-border bg-subtle px-3.5 py-2.5 text-xs text-ink-secondary leading-relaxed">
+                            {email.classification_evidence || email.snippet}
+                          </blockquote>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Right Column: Follow-up Tasks, Contacts & Chronological Timeline */}
+        <div className="space-y-6 lg:col-span-5">
+          {/* Actionable Follow-up Tasks */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Follow-up Tasks</CardTitle>
+              <CardDescription>Complete or dismiss suggested next actions.</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              {opp.follow_ups.length === 0 ? (
+                <div className="px-5 py-8 text-center text-sm text-ink-muted">
+                  No follow-up tasks for this opportunity.
+                </div>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {opp.follow_ups.map((task) => {
+                    const isResolved = task.status !== 'pending'
+                    const isCompleting = resolvingTaskKey === `${task.id}:completed`
+                    const isDismissing = resolvingTaskKey === `${task.id}:dismissed`
+
+                    return (
+                      <li key={task.id} className="p-4 space-y-2.5">
+                        <div className="space-y-1">
+                          <div
+                            className={`text-sm font-medium ${
+                              isResolved ? 'line-through text-ink-muted' : 'text-ink'
+                            }`}
+                          >
+                            {task.title}
+                          </div>
+                          {task.description && (
+                            <p
+                              className={`text-xs leading-relaxed ${
+                                isResolved ? 'text-ink-muted' : 'text-ink-secondary'
+                              }`}
+                            >
+                              {task.description}
+                            </p>
+                          )}
+                          <div className="flex items-center gap-2 text-xs text-ink-muted tabular-nums">
+                            <span>Due {formatDate(task.due_date, timeZone)}</span>
+                            {isResolved && (
+                              <Badge variant="neutral">
+                                {task.status === 'completed' ? 'Completed' : 'Dismissed'}
+                              </Badge>
+                            )}
                           </div>
                         </div>
-                      )}
-                    </div>
 
-                    {round.prep_notes && (
-                      <div className="text-xs bg-slate-900/60 p-2.5 rounded border border-slate-800 text-slate-300">
-                        <span className="text-indigo-400 font-medium">Prep Focus: </span>
-                        {round.prep_notes}
-                      </div>
-                    )}
+                        {task.status === 'pending' && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              isLoading={isCompleting}
+                              disabled={isDismissing}
+                              leftIcon={<Check className="h-3.5 w-3.5" />}
+                              onClick={() =>
+                                resolveTaskMutation.mutate({ taskId: task.id, action: 'completed' })
+                              }
+                            >
+                              Complete
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              isLoading={isDismissing}
+                              disabled={isCompleting}
+                              leftIcon={<X className="h-3.5 w-3.5" />}
+                              onClick={() =>
+                                resolveTaskMutation.mutate({ taskId: task.id, action: 'dismissed' })
+                              }
+                            >
+                              Dismiss
+                            </Button>
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
 
-                    {round.meeting_url && (
-                      <div className="pt-1 flex items-center">
-                        <a
-                          href={round.meeting_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center text-xs text-cyan-400 hover:text-cyan-300 font-medium transition"
-                        >
-                          <Video className="w-3.5 h-3.5 mr-1.5" />
-                          Join Interview Video Link
-                          <ExternalLink className="w-3 h-3 ml-1" />
-                        </a>
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          )}
-
-          {/* Take-home & Assessments */}
-          {assessmentsAndDeadlines.length > 0 && (
-            <div className="pt-3 border-t border-slate-800 space-y-2">
-              <h4 className="text-xs font-semibold text-amber-400 flex items-center gap-1.5">
-                <Code2 className="w-3.5 h-3.5" />
-                Technical Take-home & Deadlines
-              </h4>
-              {assessmentsAndDeadlines.map((a) => (
-                <div
-                  key={a.id}
-                  className="bg-slate-950 p-2.5 rounded border border-slate-800 text-xs flex justify-between items-center"
-                >
-                  <span className="text-slate-200">{a.title}</span>
-                  <span className="text-amber-400 font-mono">{a.scheduled_date}</span>
+          {/* Contacts */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Contacts</CardTitle>
+              <CardDescription>Recruiters and hiring team members linked here.</CardDescription>
+            </CardHeader>
+            <CardContent className="p-0">
+              {opp.contacts.length === 0 ? (
+                <div className="px-5 py-6 text-center text-sm text-ink-muted">
+                  No contacts extracted yet.
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {opp.contacts.map((contact) => {
+                    const safeLinkedin = sanitizeExternalUrl(contact.linkedin_url)
+                    return (
+                      <li key={contact.id} className="flex items-start justify-between gap-3 p-4">
+                        <div className="min-w-0 space-y-1">
+                          <div className="text-sm font-medium text-ink">{contact.name}</div>
+                          <a
+                            href={`mailto:${contact.email}`}
+                            className="block truncate text-xs text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                          >
+                            {contact.email}
+                          </a>
+                          {safeLinkedin && (
+                            <a
+                              href={safeLinkedin}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs text-ink-secondary hover:text-ink"
+                            >
+                              <span>LinkedIn</span>
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                            </a>
+                          )}
+                        </div>
+                        <Badge variant="neutral">{contact.role || 'Recruiter'}</Badge>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
 
-        {/* Actionable Tasks & Recruiter Contacts Section */}
-        <div className="space-y-6">
-          {/* Follow-up Tasks */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2 border-b border-slate-800 pb-3">
-              <Clock className="w-4 h-4 text-amber-400" />
-              Actionable Follow-up Tasks
-            </h3>
-
-            {opp.follow_ups.length === 0 ? (
-              <p className="text-xs text-slate-500 py-3 text-center">No pending tasks.</p>
-            ) : (
-              <div className="space-y-2.5">
-                {opp.follow_ups.map((task) => (
-                  <div
-                    key={task.id}
-                    className={`p-3 rounded-lg border flex items-start justify-between gap-3 text-xs ${
-                      task.status === 'completed'
-                        ? 'bg-slate-950/40 border-slate-800/40 text-slate-500 line-through'
-                        : 'bg-slate-950 border-slate-800 text-slate-200'
-                    }`}
-                  >
-                    <div>
-                      <div className="font-semibold text-slate-100">{task.title}</div>
-                      {task.description && (
-                        <p className="text-slate-400 mt-0.5">{task.description}</p>
-                      )}
-                      <div className="text-[11px] text-amber-400/90 font-mono mt-1">
-                        Due: {task.due_date}
-                      </div>
-                    </div>
-
-                    {task.status === 'pending' && (
-                      <button
-                        onClick={() =>
-                          resolveTaskMutation.mutate({ taskId: task.id, action: 'completed' })
-                        }
-                        className="px-2 py-1 bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600/30 border border-emerald-500/30 rounded text-[11px] font-medium transition cursor-pointer shrink-0"
-                      >
-                        Complete
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Recruiter & Contacts */}
-          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-3">
-            <h3 className="text-sm font-bold text-white flex items-center gap-2 border-b border-slate-800 pb-3">
-              <User className="w-4 h-4 text-indigo-400" />
-              Recruiter & Hiring Contacts
-            </h3>
-
-            {opp.contacts.length === 0 ? (
-              <p className="text-xs text-slate-500 py-2 text-center">
-                No recruiter contact info extracted.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {opp.contacts.map((contact) => (
-                  <div
-                    key={contact.id}
-                    className="bg-slate-950 border border-slate-800 p-3 rounded-lg flex items-center justify-between text-xs"
-                  >
-                    <div>
-                      <div className="font-semibold text-slate-100">{contact.name}</div>
-                      <div className="text-slate-400 font-mono flex items-center gap-1.5 mt-0.5">
-                        <Mail className="w-3 h-3 text-slate-500" />
-                        {contact.email}
-                      </div>
-                    </div>
-
-                    <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400">
-                      {contact.role || 'Recruiter'}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Chronological Event History */}
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg space-y-4">
-        <h3 className="text-sm font-bold text-white flex items-center gap-2 border-b border-slate-800 pb-3">
-          <Calendar className="w-4 h-4 text-indigo-400" />
-          Chronological Email Activity Timeline
-        </h3>
-
-        <div className="space-y-3">
-          {opp.events.map((event) => (
-            <div
-              key={event.id}
-              className="border-l-2 border-indigo-500/50 pl-4 py-1 text-xs space-y-1 relative"
-            >
-              <div className="absolute -left-[5px] top-2 w-2 h-2 rounded-full bg-indigo-500" />
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200 capitalize">
-                  {event.event_type.replace(/_/g, ' ')}
-                </span>
-                <span className="text-slate-500 font-mono">
-                  {new Date(event.occurred_at).toLocaleDateString()}
-                </span>
-              </div>
-              <p className="text-slate-400">{event.summary}</p>
-            </div>
-          ))}
+          {/* Chronological Timeline */}
+          <Card>
+            <CardHeader>
+              <CardTitle>Activity Timeline</CardTitle>
+              <CardDescription>Immutable chronological history for this candidacy.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              {opp.events.length === 0 ? (
+                <p className="py-4 text-center text-sm text-ink-muted">
+                  No activity events recorded yet.
+                </p>
+              ) : (
+                <ol className="space-y-4 border-l border-border pl-4">
+                  {opp.events.map((event) => {
+                    const gmailUrl = buildGmailThreadUrl(event.gmail_thread_id)
+                    return (
+                      <li key={event.id} className="relative space-y-1">
+                        <span
+                          aria-hidden="true"
+                          className={`absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full border border-surface ${
+                            event.provenance === 'manual' ? 'bg-primary' : 'bg-ink-secondary'
+                          }`}
+                        />
+                        <div className="flex items-baseline justify-between gap-2 text-xs">
+                          <span className="font-semibold capitalize text-ink">
+                            {event.event_type.replace(/_/g, ' ')}
+                          </span>
+                          <span className="shrink-0 text-ink-muted tabular-nums">
+                            {formatDate(event.occurred_at, timeZone)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-ink-secondary leading-relaxed">{event.summary}</p>
+                        {gmailUrl && (
+                          <a
+                            href={gmailUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                          >
+                            <span>View thread</span>
+                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          </a>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ol>
+              )}
+            </CardContent>
+          </Card>
         </div>
       </div>
     </div>

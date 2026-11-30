@@ -28,6 +28,26 @@ export interface Contact {
   linkedin_url?: string | null
 }
 
+export interface ContactOpportunityRef {
+  id: string
+  company_name: string
+  role_title: string
+  opportunity_type: OpportunityType
+  status: OpportunityStatus
+}
+
+export interface ContactDirectoryItem {
+  id: string
+  name: string
+  email: string
+  role?: string | null
+  linkedin_url?: string | null
+  company_name?: string | null
+  company_domain?: string | null
+  last_interaction_at?: string | null
+  opportunities: ContactOpportunityRef[]
+}
+
 export interface Milestone {
   id: string
   title: string
@@ -56,6 +76,20 @@ export interface OpportunityEvent {
   summary: string
   occurred_at: string
   email_message_id?: string | null
+  gmail_thread_id?: string | null
+  provenance?: string
+}
+
+export interface SourceEmail {
+  id: string
+  gmail_message_id: string
+  gmail_thread_id: string
+  direction: string
+  sender: string
+  subject: string
+  snippet: string
+  classification_evidence?: string | null
+  sent_at: string
 }
 
 export interface OpportunitySummary {
@@ -79,6 +113,8 @@ export interface OpportunityDetail {
   role_title: string
   opportunity_type: OpportunityType
   status: OpportunityStatus
+  provenance: string
+  record_version: number
   salary_text?: string | null
   location?: string | null
   notes?: string | null
@@ -88,6 +124,17 @@ export interface OpportunityDetail {
   milestones: Milestone[]
   follow_ups: FollowUpTask[]
   events: OpportunityEvent[]
+  source_emails: SourceEmail[]
+}
+
+export interface UpdateOpportunityPayload {
+  status?: OpportunityStatus
+  role_title?: string
+  opportunity_type?: OpportunityType
+  location?: string
+  salary_text?: string
+  notes?: string
+  expected_version?: number
 }
 
 export interface ProposedChanges {
@@ -99,12 +146,140 @@ export interface ProposedChanges {
   [key: string]: string | number | boolean | null | undefined
 }
 
+export interface FollowUpDirectoryItem {
+  id: string
+  opportunity_id: string
+  company_name: string
+  role_title: string
+  opportunity_status: OpportunityStatus
+  title: string
+  description?: string | null
+  due_date: string
+  is_overdue: boolean
+  status: 'pending' | 'completed' | 'dismissed'
+  created_at: string
+}
+
 export interface ReviewProposal {
   id: string
   email_message_id: string
   opportunity_id?: string | null
   proposal_type: string
   proposed_changes: ProposedChanges
-  status: 'pending' | 'accepted' | 'dismissed'
+  status: 'pending' | 'accepted' | 'edited' | 'dismissed'
   created_at: string
+  resolved_at?: string | null
+  email_subject?: string | null
+  email_sender?: string | null
+  email_snippet?: string | null
+  email_evidence?: string | null
+  email_sent_at?: string | null
+  gmail_thread_id?: string | null
+  current_company_name?: string | null
+  current_role_title?: string | null
+  current_status?: OpportunityStatus | null
+}
+
+export interface ResolveReviewProposalPayload {
+  company_name?: string
+  role_title?: string
+  stage?: OpportunityStatus
+}
+
+export interface FunnelStage {
+  key: string
+  label: string
+  count: number
+  conversion_from_total: number
+  conversion_from_previous: number
+}
+
+export interface StatusCount {
+  status: OpportunityStatus
+  label: string
+  count: number
+}
+
+export interface SourceYield {
+  opportunity_type: OpportunityType
+  label: string
+  total: number
+  active: number
+  reached_screen: number
+  reached_interview: number
+  offers: number
+  screen_rate: number
+  offer_rate: number
+}
+
+export interface StaleOpportunity {
+  id: string
+  company_name: string
+  role_title: string
+  status: OpportunityStatus
+  days_since_activity: number
+  last_activity_at: string
+}
+
+export interface BriefingMilestone {
+  id: string
+  opportunity_id: string
+  company_name: string
+  role_title: string
+  title: string
+  milestone_type: Milestone['milestone_type']
+  round_category?: InterviewRoundCategory | null
+  scheduled_at?: string | null
+  scheduled_date?: string | null
+  is_time_uncertain: boolean
+  meeting_url?: string | null
+}
+
+export interface BriefingFollowUp {
+  id: string
+  opportunity_id: string
+  company_name: string
+  role_title: string
+  title: string
+  due_date: string
+  is_overdue: boolean
+}
+
+export interface BriefingActivity {
+  id: string
+  opportunity_id: string
+  company_name: string
+  role_title: string
+  event_type: string
+  summary: string
+  occurred_at: string
+}
+
+export interface AnalyticsSummary {
+  total_opportunities: number
+  active_pipeline: number
+  applications_count: number
+  leads_count: number
+  active_interviews_count: number
+  upcoming_interviews_count: number
+  offers_count: number
+  rejected_count: number
+  withdrawn_count: number
+  pending_follow_ups_count: number
+  overdue_follow_ups_count: number
+  pending_reviews_count: number
+  screen_rate: number
+  interview_rate: number
+  offer_rate: number
+}
+
+export interface PipelineAnalytics {
+  summary: AnalyticsSummary
+  funnel_stages: FunnelStage[]
+  status_distribution: StatusCount[]
+  source_yield: SourceYield[]
+  stale_opportunities: StaleOpportunity[]
+  upcoming_milestones: BriefingMilestone[]
+  priority_follow_ups: BriefingFollowUp[]
+  recent_activity: BriefingActivity[]
 }

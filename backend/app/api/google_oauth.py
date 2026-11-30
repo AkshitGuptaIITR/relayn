@@ -41,8 +41,8 @@ async def connect_google(
 @router.get("/callback")
 async def google_callback(
     request: Request,
-    code: str = Query(...),
-    state: str = Query(...),
+    code: str | None = Query(None),
+    state: str | None = Query(None),
     error: str | None = Query(None),
     db: AsyncSession = Depends(get_db_session),
 ):
@@ -56,6 +56,9 @@ async def google_callback(
     """
     if error:
         return RedirectResponse(url=f"{settings.RELAYN_APP_URL}/settings?error={error}")
+
+    if not code or not state:
+        return RedirectResponse(url=f"{settings.RELAYN_APP_URL}/settings?error=missing_oauth_params")
 
     oauth_service = GoogleOAuthService(db)
     try:

@@ -1,120 +1,312 @@
-import { useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import {
-  BarChart,
   Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
 } from 'recharts'
-import { TrendingUp, GitFork } from 'lucide-react'
-import type { OpportunitySummary } from '../../types/career'
-import { TrueSankeyDiagram } from './true-sankey-diagram'
+import { ArrowUpRight } from 'lucide-react'
+import { useAuth } from '../../app/use-auth'
+import { formatDate, formatNumber, formatPercent } from '../../lib/format'
+import type { OpportunityStatus, PipelineAnalytics } from '../../types/career'
+import { Badge } from '../../components/ui/badge'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card'
 
 interface Props {
-  opportunities: OpportunitySummary[]
+  analytics: PipelineAnalytics
 }
 
-const STAGE_ORDER = [
-  { key: 'applied', label: 'Applied', color: '#6366f1' },
-  { key: 'lead', label: 'Recruiter Lead', color: '#3b82f6' },
-  { key: 'screening', label: 'Screening', color: '#a855f7' },
-  { key: 'assessment', label: 'Take-home / OA', color: '#f59e0b' },
-  { key: 'interviewing', label: 'Interview Rounds', color: '#06b6d4' },
-  { key: 'offer', label: 'Offer Received', color: '#10b981' },
-  { key: 'rejected', label: 'Rejected', color: '#64748b' },
-]
+const STAGE_COLORS: Record<OpportunityStatus, string> = {
+  lead: '#6B6A64',
+  applied: '#52524E',
+  screening: '#2563EB',
+  assessment: '#2563EB',
+  interviewing: '#0F766E',
+  offer: '#15803D',
+  rejected: '#B91C1C',
+  withdrawn: '#A1A1AA',
+}
 
-export function PipelineAnalyticsDashboard({ opportunities }: Props) {
-  // 1. Stage Funnel Calculation
-  const funnelData = useMemo(() => {
-    const counts: Record<string, number> = {}
-    opportunities.forEach((o) => {
-      counts[o.status] = (counts[o.status] || 0) + 1
-    })
+const FUNNEL_COLORS: Record<string, string> = {
+  tracked: 'bg-ink-secondary',
+  screening: 'bg-primary',
+  technical: 'bg-primary',
+  interviewing: 'bg-interview',
+  offer: 'bg-offer',
+}
 
-    return STAGE_ORDER.map((stage) => ({
-      name: stage.label,
-      count: counts[stage.key] || 0,
-      color: stage.color,
-    }))
-  }, [opportunities])
+export function PipelineAnalyticsDashboard({ analytics }: Props) {
+  const { auth } = useAuth()
+  const timeZone = auth?.timezone || 'UTC'
 
-  // 2. Conversion Flow / Sankey-style Breakdown
-  const total = opportunities.length
-  const interviewsCount = opportunities.filter((o) => ['screening', 'assessment', 'interviewing'].includes(o.status)).length
-  const offersCount = opportunities.filter((o) => o.status === 'offer').length
+  const { summary, funnel_stages, status_distribution, source_yield, stale_opportunities } =
+    analytics
 
-  const conversionRate = total > 0 ? Math.round((offersCount / total) * 100) : 0
-  const interviewRate = total > 0 ? Math.round((interviewsCount / total) * 100) : 0
+  const chartData = status_distribution.map((item) => ({
+    name: item.label,
+    count: item.count,
+    status: item.status,
+    fill: STAGE_COLORS[item.status] ?? '#52524E',
+  }))
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-xl space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
+    <section aria-labelledby="analytics-heading" className="space-y-6">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h3 className="text-base font-bold text-white flex items-center gap-2">
-            <TrendingUp className="w-5 h-5 text-indigo-400" />
-            Software Engineering Pipeline Funnel & Analytics
-          </h3>
-          <p className="text-xs text-slate-400 mt-1">
-            Visualizing progression from Application & Outreach to Technical Rounds and Formal Offers
+          <h2 id="analytics-heading" className="text-lg font-semibold tracking-tight text-ink">
+            Pipeline Conversion & Health
+          </h2>
+          <p className="text-sm text-ink-muted">
+            Measured from recorded application milestones and email events.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-lg text-xs">
-            <span className="text-slate-400 mr-1.5">Interview Rate:</span>
-            <span className="text-cyan-400 font-bold">{interviewRate}%</span>
-          </div>
-          <div className="bg-slate-950 border border-slate-800 px-3 py-1.5 rounded-lg text-xs">
-            <span className="text-slate-400 mr-1.5">Offer Rate:</span>
-            <span className="text-emerald-400 font-bold">{conversionRate}%</span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="primary" dot>
+            Screen rate: {formatPercent(summary.screen_rate)}
+          </Badge>
+          <Badge variant="interview" dot>
+            Interview rate: {formatPercent(summary.interview_rate)}
+          </Badge>
+          <Badge variant={summary.offers_count > 0 ? 'offer' : 'neutral'} dot>
+            Offer rate: {formatPercent(summary.offer_rate)}
+          </Badge>
         </div>
       </div>
 
-      {/* True D3 Sankey Diagram */}
-      <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-        <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-2">
-          <GitFork className="w-4 h-4 text-indigo-400 rotate-90" />
-          True Sankey Diagram (Application-to-Offer Flow)
-        </div>
-        <p className="text-[11px] text-slate-500 mb-4">
-          Width of bands represents proportional volume of opportunities flowing between stages.
-        </p>
+      {/* Row 1: Cumulative Stage Funnel + Current Stage Distribution */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <Card className="lg:col-span-6">
+          <CardHeader>
+            <CardTitle>Cumulative Stage Progression</CardTitle>
+            <CardDescription>
+              Share of tracked opportunities reaching each hiring milestone (includes completed or
+              past loops).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {funnel_stages.map((stage, index) => {
+              const barWidth =
+                summary.total_opportunities > 0
+                  ? Math.max(stage.count > 0 ? 4 : 0, Math.round(stage.conversion_from_total * 100))
+                  : 0
+              const targetHref =
+                stage.key === 'tracked'
+                  ? '/opportunities'
+                  : stage.key === 'technical'
+                  ? '/opportunities?status=assessment'
+                  : `/opportunities?status=${stage.key}`
 
-        <TrueSankeyDiagram opportunities={opportunities} />
+              return (
+                <div key={stage.key} className="space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-2 text-sm">
+                    <Link
+                      to={targetHref}
+                      className="font-medium text-ink hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                    >
+                      {stage.label}
+                    </Link>
+                    <div className="flex items-baseline gap-2.5 text-xs tabular-nums">
+                      <span className="font-semibold text-ink">{formatNumber(stage.count)}</span>
+                      <span className="text-ink-muted">
+                        {formatPercent(stage.conversion_from_total)} of total
+                      </span>
+                      {index > 0 && (
+                        <span className="text-ink-secondary">
+                          ({formatPercent(stage.conversion_from_previous)} step)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
+                    role="progressbar"
+                    aria-label={`${stage.label}: ${stage.count} opportunities`}
+                    aria-valuenow={stage.count}
+                    aria-valuemin={0}
+                    aria-valuemax={Math.max(1, summary.total_opportunities)}
+                  >
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-300 ${
+                        FUNNEL_COLORS[stage.key] ?? 'bg-primary'
+                      }`}
+                      style={{ width: `${barWidth}%` }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-6">
+          <CardHeader>
+            <CardTitle>Current Status Distribution</CardTitle>
+            <CardDescription>
+              Live headcount of opportunities across every pipeline state, including withdrawn.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={chartData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 20, left: 12, bottom: 4 }}
+                >
+                  <CartesianGrid stroke="#E4E2DC" horizontal={false} strokeDasharray="3 3" />
+                  <XAxis
+                    type="number"
+                    allowDecimals={false}
+                    stroke="#6B6A64"
+                    tick={{ fill: '#6B6A64', fontSize: 12 }}
+                    axisLine={{ stroke: '#E4E2DC' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    dataKey="name"
+                    type="category"
+                    width={122}
+                    stroke="#52524E"
+                    tick={{ fill: '#18181B', fontSize: 12 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    cursor={{ fill: '#F1F0EB' }}
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      borderColor: '#E4E2DC',
+                      borderRadius: '8px',
+                      color: '#18181B',
+                      fontSize: '12px',
+                      boxShadow: '0 4px 12px rgba(24, 24, 27, 0.08)',
+                    }}
+                    formatter={(value) => [formatNumber(Number(value ?? 0)), 'Opportunities']}
+                  />
+                  <Bar dataKey="count" radius={[0, 4, 4, 0]} barSize={18}>
+                    {chartData.map((entry) => (
+                      <Cell key={entry.status} fill={entry.fill} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </CardContent>
+        </Card>
       </div>
 
-      {/* Recharts Stage Distribution Chart */}
-      <div className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-        <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-4">
-          Opportunity Count by Stage
-        </div>
+      {/* Row 2: Channel Yield Comparison + Stale / Ghosted Watchlist */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <Card className="lg:col-span-6">
+          <CardHeader>
+            <CardTitle>Channel Yield Comparison</CardTitle>
+            <CardDescription>
+              Compare direct cold applications against inbound recruiter outreach.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead className="border-b border-border bg-subtle text-xs font-medium text-ink-secondary">
+                  <tr>
+                    <th scope="col" className="px-5 py-3">
+                      Channel
+                    </th>
+                    <th scope="col" className="px-4 py-3 text-right">
+                      Total
+                    </th>
+                    <th scope="col" className="px-4 py-3 text-right">
+                      Active
+                    </th>
+                    <th scope="col" className="px-4 py-3 text-right">
+                      Screen Rate
+                    </th>
+                    <th scope="col" className="px-5 py-3 text-right">
+                      Offers
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {source_yield.map((row) => (
+                    <tr key={row.opportunity_type} className="hover:bg-subtle transition-colors">
+                      <td className="px-5 py-3.5 font-medium text-ink">
+                        <Link
+                          to={`/opportunities?type=${row.opportunity_type}`}
+                          className="hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
+                        >
+                          {row.label}
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3.5 text-right tabular-nums text-ink">
+                        {formatNumber(row.total)}
+                      </td>
+                      <td className="px-4 py-3.5 text-right tabular-nums text-ink-secondary">
+                        {formatNumber(row.active)}
+                      </td>
+                      <td className="px-4 py-3.5 text-right tabular-nums font-medium text-primary">
+                        {formatPercent(row.screen_rate)}
+                      </td>
+                      <td className="px-5 py-3.5 text-right tabular-nums font-semibold text-offer">
+                        {formatNumber(row.offers)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
 
-        <div className="h-64 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={funnelData} layout="vertical" margin={{ top: 5, right: 30, left: 40, bottom: 5 }}>
-              <XAxis type="number" stroke="#64748b" fontSize={11} allowDecimals={false} />
-              <YAxis dataKey="name" type="category" stroke="#94a3b8" fontSize={11} width={110} />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: '#0f172a',
-                  borderColor: '#334155',
-                  borderRadius: '8px',
-                  fontSize: '12px',
-                }}
-              />
-              <Bar dataKey="count" radius={[0, 6, 6, 0]}>
-                {funnelData.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={entry.color} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
+        <Card className="lg:col-span-6">
+          <CardHeader>
+            <CardTitle>Stale & No-Reply Watchlist</CardTitle>
+            <CardDescription>
+              Open opportunities with zero email activity for 14+ days.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-0">
+            {stale_opportunities.length === 0 ? (
+              <div className="px-5 py-8 text-center text-sm text-ink-muted">
+                No active applications have gone quiet for 14+ days.
+              </div>
+            ) : (
+              <ul className="divide-y divide-border">
+                {stale_opportunities.map((item) => {
+                  const isGhosted = item.days_since_activity >= 30
+                  return (
+                    <li key={item.id}>
+                      <Link
+                        to={`/opportunities/${item.id}`}
+                        className="flex items-center justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium text-ink">
+                            {item.company_name} — {item.role_title}
+                          </div>
+                          <div className="mt-0.5 text-xs text-ink-muted tabular-nums">
+                            Last activity {formatDate(item.last_activity_at, timeZone)}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Badge variant={isGhosted ? 'danger' : 'warning'} dot>
+                            {item.days_since_activity}d quiet
+                          </Badge>
+                          <ArrowUpRight className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                        </div>
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
       </div>
-    </div>
+    </section>
   )
 }

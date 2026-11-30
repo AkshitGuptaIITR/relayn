@@ -8,7 +8,11 @@ class SettingsResponse(BaseModel):
     mailbox_email: str | None = None
     sync_status: str = "idle"
     has_google_credentials: bool = False
-    ai_provider: str = "pydantic-ai"
+    google_oauth_configured: bool = False
+    ai_provider: str = "fixtures"
+    ai_model: str = "deterministic-fixtures"
+    ai_framework: str = "pydantic-ai"
+    has_gemini_api_key: bool = False
 
 
 class UpdateSettingsRequest(BaseModel):

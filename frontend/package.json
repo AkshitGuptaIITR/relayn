@@ -11,9 +11,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.105.3",
-    "@types/d3-sankey": "^0.12.5",
     "clsx": "^2.1.1",
-    "d3-sankey": "^0.12.3",
     "lucide-react": "^1.68.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
