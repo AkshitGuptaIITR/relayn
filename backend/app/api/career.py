@@ -1,13 +1,16 @@
 import datetime
 import uuid
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth.dependencies import require_authenticated_owner
+from app.core.config import settings
 from app.db.session import get_db_session
+from app.models.auth import InstallationState
 from app.models.career import (
     Company,
     Contact,
@@ -49,6 +52,37 @@ from app.schemas.career import (
 router = APIRouter(prefix="/api/career", tags=["career"])
 
 
+async def _resolve_owner_today(db: AsyncSession, now: datetime.datetime) -> datetime.date:
+    """Resolve today's calendar date in the owner's configured IANA timezone."""
+    tz_name = (
+        await db.execute(select(InstallationState.timezone).limit(1))
+    ).scalar_one_or_none() or settings.RELAYN_TIMEZONE
+    try:
+        tz = ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        tz = datetime.timezone.utc
+    return now.astimezone(tz).date()
+
+
+def _is_upcoming_milestone(
+    milestone: Milestone,
+    opp_status: str,
+    now: datetime.datetime,
+    today: datetime.date,
+) -> bool:
+    """Return True only for pending milestones on active opportunities that are not in the past."""
+    if milestone.status != "pending" or opp_status in {"rejected", "withdrawn"}:
+        return False
+    if milestone.scheduled_at is not None:
+        scheduled_at = milestone.scheduled_at
+        if scheduled_at.tzinfo is None:
+            scheduled_at = scheduled_at.replace(tzinfo=datetime.timezone.utc)
+        return scheduled_at >= now
+    if milestone.scheduled_date is not None:
+        return milestone.scheduled_date >= today
+    return True
+
+
 @router.get("/opportunities", response_model=list[OpportunitySummaryDTO])
 async def list_opportunities(
     status_filter: str | None = Query(None, alias="status"),
@@ -70,11 +104,20 @@ async def list_opportunities(
 
     result = await db.execute(stmt)
     opps = result.scalars().all()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    today = await _resolve_owner_today(db, now)
 
     summaries = []
     for opp in opps:
         pending_tasks = len([f for f in opp.follow_ups if f.status == "pending"])
-        interviews = len([m for m in opp.milestones if m.status == "pending" and m.milestone_type == "interview"])
+        interviews = len(
+            [
+                m
+                for m in opp.milestones
+                if m.milestone_type == "interview"
+                and _is_upcoming_milestone(m, opp.status, now, today)
+            ]
+        )
         summaries.append(
             OpportunitySummaryDTO(
                 id=opp.id,
@@ -540,7 +583,7 @@ async def get_pipeline_analytics(
     ).scalar() or 0
 
     now = datetime.datetime.now(datetime.timezone.utc)
-    today = now.date()
+    today = await _resolve_owner_today(db, now)
 
     total = len(opps)
     active_pipeline = 0
@@ -676,7 +719,7 @@ async def get_pipeline_analytics(
             sankey_edge_counts[(src_id, dst_id)] = sankey_edge_counts.get((src_id, dst_id), 0) + 1
 
         for m in opp.milestones:
-            if m.status == "pending":
+            if _is_upcoming_milestone(m, opp.status, now, today):
                 if m.milestone_type == "interview":
                     upcoming_interviews_count += 1
                 upcoming_milestones.append(
@@ -782,12 +825,17 @@ async def get_pipeline_analytics(
 
     stale_items.sort(key=lambda item: item.days_since_activity, reverse=True)
 
-    def milestone_sort_key(item: BriefingMilestoneDTO) -> tuple[int, str]:
+    def milestone_sort_key(item: BriefingMilestoneDTO) -> tuple[int, str, str]:
         if item.scheduled_at:
-            return (0, item.scheduled_at.isoformat())
+            dt = item.scheduled_at
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            else:
+                dt = dt.astimezone(datetime.timezone.utc)
+            return (0, dt.isoformat(), item.title)
         if item.scheduled_date:
-            return (1, item.scheduled_date.isoformat())
-        return (2, item.title)
+            return (0, f"{item.scheduled_date.isoformat()}T23:59:59+00:00", item.title)
+        return (1, "", item.title)
 
     upcoming_milestones.sort(key=milestone_sort_key)
     priority_follow_ups.sort(key=lambda item: item.due_date)

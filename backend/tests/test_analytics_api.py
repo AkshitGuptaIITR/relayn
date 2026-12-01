@@ -140,6 +140,32 @@ async def test_analytics_funnel_endpoint_honesty_and_math():
                         status="pending",
                     )
                 )
+                # Past interview & past deadline on active opportunities should be excluded
+                session.add_all([
+                    Milestone(
+                        opportunity_id=opp_offer.id,
+                        title="Past Technical Screen",
+                        milestone_type="interview",
+                        round_category="technical_screen",
+                        scheduled_at=now - datetime.timedelta(hours=2),
+                        status="pending",
+                    ),
+                    Milestone(
+                        opportunity_id=opp_stale.id,
+                        title="Past Coding Assignment",
+                        milestone_type="technical_assessment",
+                        scheduled_date=now.date() - datetime.timedelta(days=1),
+                        status="pending",
+                    ),
+                    # Future interview on a rejected opportunity should also be excluded
+                    Milestone(
+                        opportunity_id=opp_rej_iv.id,
+                        title="Cancelled Future Loop",
+                        milestone_type="interview",
+                        scheduled_at=now + datetime.timedelta(days=1),
+                        status="pending",
+                    ),
+                ])
                 await session.commit()
 
             res = await client.get("/api/career/analytics/funnel")
@@ -177,11 +203,17 @@ async def test_analytics_funnel_endpoint_honesty_and_math():
             assert stale_companies == ["SlowCorp"]
             assert data["stale_opportunities"][0]["days_since_activity"] >= 24
 
-            # Briefing items populated
+            # Briefing items populated (only active, non-past milestones)
             assert len(data["priority_follow_ups"]) == 1
             assert data["priority_follow_ups"][0]["is_overdue"] is True
-            assert len(data["upcoming_milestones"]) == 1
+            assert [m["title"] for m in data["upcoming_milestones"]] == ["Offer Discussion"]
             assert len(data["recent_activity"]) == 5
+
+            opps_res = await client.get("/api/career/opportunities")
+            assert opps_res.status_code == 200
+            by_company = {item["company_name"]: item for item in opps_res.json()}
+            assert by_company["Stripe"]["upcoming_interviews_count"] == 1
+            assert by_company["Acme"]["upcoming_interviews_count"] == 0
 
             # Sankey flow conservation: entry == outcomes == 5, zero fake ghosted/screen nodes
             s_nodes = {n["id"]: n for n in data["sankey_nodes"]}

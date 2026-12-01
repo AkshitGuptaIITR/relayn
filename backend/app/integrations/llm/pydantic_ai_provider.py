@@ -137,6 +137,12 @@ Email Body:
                     "Pydantic AI extraction fallback triggered (%s); falling back to deterministic fixture extractor.",
                     e,
                 )
-                return await self.fallback.extract_email(sender, recipients, subject, body_plain)
+                return await self.fallback.extract_email(
+                    sender,
+                    recipients,
+                    subject,
+                    body_plain,
+                    direction=direction,
+                )
             logger.error("Pydantic AI extraction failed in production: %s", e)
             raise RuntimeError(f"AI extraction service error: {e}") from e

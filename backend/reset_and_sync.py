@@ -13,6 +13,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.db.session import async_session_factory
 from app.integrations.llm.fixtures import DeterministicFixtureProvider
+from app.integrations.mailbox.gmail import SWE_CAREER_GMAIL_QUERY
 from app.models.mailbox import EmailMessage, MailboxAccount
 from app.services.pipeline import CareerPipelineService
 from app.services.sync import MailboxSyncService
@@ -68,22 +69,64 @@ async def verify_real_gmail_connection() -> bool:
         return True
 
 
-async def run_sync_and_pipeline(limit: int, synthetic: bool = False):
+def build_backfill_query(
+    after_date: datetime.date | None = None,
+    sent_only: bool = False,
+    outreach_only: bool = False,
+) -> str | None:
+    """Build an optional Gmail query override for date-bounded or sent-only backfills."""
+    if not after_date and not sent_only and not outreach_only:
+        return None
+
+    parts: list[str] = []
+    if outreach_only:
+        parts.append(f"in:sent ({SWE_CAREER_GMAIL_QUERY}) -subject:Re: -in:drafts")
+    elif sent_only:
+        parts.append(f"in:sent ({SWE_CAREER_GMAIL_QUERY}) -in:drafts")
+    else:
+        parts.append(f"({SWE_CAREER_GMAIL_QUERY})")
+
+    if after_date:
+        # Subtract 1 day so Gmail's midnight boundary never drops messages in ahead-of-UTC timezones.
+        gmail_after = (after_date - datetime.timedelta(days=1)).strftime("%Y/%m/%d")
+        parts.append(f"after:{gmail_after}")
+
+    return " ".join(parts)
+
+
+async def run_sync_and_pipeline(
+    limit: int,
+    synthetic: bool = False,
+    query_override: str | None = None,
+    advance_cursor: bool = True,
+    enqueue_only: bool = False,
+):
     """
     Syncs up to `limit` emails (via real Gmail or synthetic gateway),
-    then executes the AI career pipeline inline for all newly ingested emails,
-    and cleans up queued jobs in the database.
+    then either leaves `process_email` jobs queued for the running worker (`enqueue_only=True`)
+    or executes the AI career pipeline inline for newly ingested emails.
     """
     source_name = "Synthetic Test Fixtures" if synthetic else "Real Gmail Inbox"
     logger.info(f"📥 Connecting to {source_name} to sync up to {limit} emails...")
+    if query_override:
+        logger.info(f"🔎 Using query override: {query_override}")
     sync_service = MailboxSyncService()
 
     # Step 1: Sync emails into database
-    count = await sync_service.sync_mailbox(trigger="manual_reset", limit=limit)
-    logger.info(f"✅ Fetched and saved {count} emails into database.")
+    count = await sync_service.sync_mailbox(
+        trigger="manual_backfill" if not advance_cursor else "manual_reset",
+        limit=limit,
+        query_override=query_override,
+        advance_cursor=advance_cursor,
+    )
+    logger.info(f"✅ Fetched and saved {count} new emails into database.")
 
     if count == 0:
         logger.warning("No new emails found matching the criteria.")
+        return
+
+    if enqueue_only:
+        logger.info("📬 Queued %d process_email job(s) for the background worker.", count)
         return
 
     # Step 2: Extract structured career intelligence for all ingested emails
@@ -164,10 +207,36 @@ async def main():
         action="store_true",
         help="Run against synthetic benchmark emails (300 emails) instead of real Gmail OAuth",
     )
+    parser.add_argument(
+        "--no-wipe",
+        action="store_true",
+        help="Preserve existing database records and only ingest missing emails (deduplicated)",
+    )
+    parser.add_argument(
+        "--after",
+        type=datetime.date.fromisoformat,
+        default=None,
+        help="Backfill emails on or after YYYY-MM-DD (e.g. 2026-11-01)",
+    )
+    parser.add_argument(
+        "--sent-only",
+        action="store_true",
+        help="Only fetch sent career emails (in:sent)",
+    )
+    parser.add_argument(
+        "--outreach-only",
+        action="store_true",
+        help="Only fetch initial sent cold outreach/applications (in:sent, excludes Re: replies)",
+    )
+    parser.add_argument(
+        "--enqueue-only",
+        action="store_true",
+        help="Only enqueue process_email jobs for the running background worker instead of processing inline",
+    )
     args = parser.parse_args()
 
-    # Step 1: Wipe the database
-    await wipe_database()
+    if not args.no_wipe:
+        await wipe_database()
 
     if args.wipe_only:
         logger.info("Wipe-only mode completed. Exiting.")
@@ -187,8 +256,20 @@ async def main():
             )
             sys.exit(1)
 
-    # Step 3: Run sync and inline AI extraction
-    await run_sync_and_pipeline(limit=args.limit, synthetic=args.synthetic)
+    query_override = None if args.synthetic else build_backfill_query(
+        after_date=args.after,
+        sent_only=args.sent_only,
+        outreach_only=args.outreach_only,
+    )
+
+    # Step 3: Run sync and extraction (or enqueue for background worker)
+    await run_sync_and_pipeline(
+        limit=args.limit,
+        synthetic=args.synthetic,
+        query_override=query_override,
+        advance_cursor=not args.no_wipe,
+        enqueue_only=args.enqueue_only,
+    )
 
 
 if __name__ == "__main__":

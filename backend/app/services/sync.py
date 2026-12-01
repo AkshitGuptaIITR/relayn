@@ -39,7 +39,13 @@ class MailboxSyncService:
         # Fallback to offline synthetic fixture gateway
         return SyntheticMailboxGateway()
 
-    async def sync_mailbox(self, trigger: str = "manual", limit: int = 50) -> int:
+    async def sync_mailbox(
+        self,
+        trigger: str = "manual",
+        limit: int = 200,
+        query_override: str | None = None,
+        advance_cursor: bool = True,
+    ) -> int:
         async with async_session_factory() as session:
             # 1. Get or create singleton MailboxAccount
             stmt = select(MailboxAccount).limit(1)
@@ -67,7 +73,14 @@ class MailboxSyncService:
 
         try:
             # 2. Fetch messages from resolved gateway
-            sync_result: SyncResult = await gateway.fetch_messages(after_history_id=last_history, limit=limit)
+            if query_override is not None:
+                sync_result: SyncResult = await gateway.fetch_messages(
+                    after_history_id=None,
+                    limit=limit,
+                    query_override=query_override,
+                )
+            else:
+                sync_result = await gateway.fetch_messages(after_history_id=last_history, limit=limit)
             new_messages_count = 0
 
             async with async_session_factory() as session:
@@ -119,9 +132,11 @@ class MailboxSyncService:
                 mb = await session.get(MailboxAccount, mailbox_id)
                 if mb:
                     mb.sync_status = "idle"
-                    if sync_result.new_history_id:
-                        mb.last_history_id = sync_result.new_history_id
-                    mb.last_synced_at = msg_data.sent_at if sync_result.messages else mb.last_synced_at
+                    if advance_cursor:
+                        if sync_result.new_history_id:
+                            mb.last_history_id = sync_result.new_history_id
+                        if sync_result.messages:
+                            mb.last_synced_at = max(m.sent_at for m in sync_result.messages)
 
                 await session.commit()
 

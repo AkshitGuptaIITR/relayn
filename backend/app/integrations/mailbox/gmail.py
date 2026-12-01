@@ -71,47 +71,78 @@ class GmailGateway:
         self,
         after_history_id: str | None = None,
         limit: int = 50,
+        query_override: str | None = None,
     ) -> SyncResult:
         service = self._get_service()
 
-        if after_history_id:
-            # Incremental sync with history.list
+        if after_history_id and not query_override:
+            # Incremental sync with history.list (paginated, messageAdded only)
             try:
-                history_resp = (
-                    service.users()
-                    .history()
-                    .list(
-                        userId="me",
-                        startHistoryId=after_history_id,
-                        maxResults=limit,
+                ordered_msg_ids: list[str] = []
+                seen_msg_ids: set[str] = set()
+                page_token: str | None = None
+                cursor_history_id = after_history_id
+                latest_mailbox_history_id = after_history_id
+                truncated = False
+
+                while True:
+                    history_resp = (
+                        service.users()
+                        .history()
+                        .list(
+                            userId="me",
+                            startHistoryId=after_history_id,
+                            historyTypes=["messageAdded"],
+                            maxResults=500,
+                            pageToken=page_token,
+                        )
+                        .execute()
                     )
-                    .execute()
-                )
 
-                histories = history_resp.get("history", [])
-                latest_history_id = history_resp.get("historyId", after_history_id)
-                msg_ids = set()
+                    latest_mailbox_history_id = history_resp.get("historyId", latest_mailbox_history_id)
+                    histories = history_resp.get("history", [])
 
-                for h in histories:
-                    for added in h.get("messagesAdded", []):
-                        msg_ids.add(added["message"]["id"])
+                    for h in histories:
+                        added_ids = [
+                            added["message"]["id"]
+                            for added in h.get("messagesAdded", [])
+                            if added.get("message", {}).get("id")
+                        ]
+                        new_in_record = [mid for mid in added_ids if mid not in seen_msg_ids]
+                        if ordered_msg_ids and len(ordered_msg_ids) + len(new_in_record) > limit:
+                            truncated = True
+                            break
+                        for mid in new_in_record:
+                            seen_msg_ids.add(mid)
+                            ordered_msg_ids.append(mid)
+                        if h.get("id"):
+                            cursor_history_id = str(h["id"])
+
+                    if truncated:
+                        break
+
+                    page_token = history_resp.get("nextPageToken")
+                    if not page_token:
+                        cursor_history_id = latest_mailbox_history_id
+                        break
 
                 messages = []
-                for mid in list(msg_ids)[:limit]:
+                for mid in ordered_msg_ids[:limit]:
                     msg = self._fetch_message_detail(service, mid)
                     if msg:
                         messages.append(msg)
 
                 return SyncResult(
                     messages=messages,
-                    new_history_id=latest_history_id,
-                    has_more=bool(history_resp.get("nextPageToken")),
+                    new_history_id=cursor_history_id,
+                    has_more=truncated,
                 )
             except Exception as e:
                 # If history cursor has expired (HTTP 404), fallback to query search
                 logger.warning("history.list failed or expired: %s; falling back to query search", e)
 
-        # Initial or fallback search
+        # Initial, fallback, or explicit backfill query search
+        search_query = query_override or SWE_CAREER_GMAIL_QUERY
         msg_stubs = []
         page_token = None
         while len(msg_stubs) < limit:
@@ -121,7 +152,7 @@ class GmailGateway:
                 .messages()
                 .list(
                     userId="me",
-                    q=SWE_CAREER_GMAIL_QUERY,
+                    q=search_query,
                     maxResults=batch_size,
                     pageToken=page_token,
                 )

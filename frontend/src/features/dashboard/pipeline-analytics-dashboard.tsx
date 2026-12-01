@@ -69,64 +69,53 @@ export function PipelineAnalyticsDashboard({ analytics }: Props) {
   }))
 
   return (
-    <section aria-labelledby="analytics-heading" className="space-y-6">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <h2 id="analytics-heading" className="text-lg font-semibold tracking-tight text-ink">
-            Pipeline Conversion & Health
-          </h2>
-          <p className="text-sm text-ink-muted">
-            Measured from recorded application milestones and email events.
-          </p>
+    <section aria-label="Pipeline conversion and health" className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="primary" dot>
+            Screen rate: {formatPercent(summary.screen_rate)}
+          </Badge>
+          <Badge variant="interview" dot>
+            Interview rate: {formatPercent(summary.interview_rate)}
+          </Badge>
+          <Badge variant={summary.offers_count > 0 ? 'offer' : 'neutral'} dot>
+            Offer rate: {formatPercent(summary.offer_rate)}
+          </Badge>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="primary" dot>
-              Screen rate: {formatPercent(summary.screen_rate)}
-            </Badge>
-            <Badge variant="interview" dot>
-              Interview rate: {formatPercent(summary.interview_rate)}
-            </Badge>
-            <Badge variant={summary.offers_count > 0 ? 'offer' : 'neutral'} dot>
-              Offer rate: {formatPercent(summary.offer_rate)}
-            </Badge>
-          </div>
-
-          <div
-            role="group"
-            aria-label="Pipeline chart view"
-            className="inline-flex items-center rounded-lg border border-border bg-rail p-0.5"
+        <div
+          role="group"
+          aria-label="Pipeline chart view"
+          className="inline-flex self-start sm:self-auto items-center rounded-lg border border-border bg-rail p-0.5"
+        >
+          <button
+            type="button"
+            aria-pressed={chartView === 'funnel'}
+            onClick={() => setChartView('funnel')}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+              chartView === 'funnel'
+                ? 'bg-surface text-ink shadow-xs'
+                : 'text-ink-secondary hover:text-ink',
+            )}
           >
-            <button
-              type="button"
-              aria-pressed={chartView === 'funnel'}
-              onClick={() => setChartView('funnel')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-                chartView === 'funnel'
-                  ? 'bg-surface text-ink shadow-xs'
-                  : 'text-ink-secondary hover:text-ink',
-              )}
-            >
-              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
-              Funnel
-            </button>
-            <button
-              type="button"
-              aria-pressed={chartView === 'sankey'}
-              onClick={() => setChartView('sankey')}
-              className={cn(
-                'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-                chartView === 'sankey'
-                  ? 'bg-surface text-ink shadow-xs'
-                  : 'text-ink-secondary hover:text-ink',
-              )}
-            >
-              <GitFork className="h-3.5 w-3.5" aria-hidden="true" />
-              Sankey Flow
-            </button>
-          </div>
+            <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+            Funnel
+          </button>
+          <button
+            type="button"
+            aria-pressed={chartView === 'sankey'}
+            onClick={() => setChartView('sankey')}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+              chartView === 'sankey'
+                ? 'bg-surface text-ink shadow-xs'
+                : 'text-ink-secondary hover:text-ink',
+            )}
+          >
+            <GitFork className="h-3.5 w-3.5" aria-hidden="true" />
+            Sankey Flow
+          </button>
         </div>
       </div>
 

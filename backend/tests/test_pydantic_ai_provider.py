@@ -98,3 +98,28 @@ async def test_provider_falls_back_on_503_unavailable(monkeypatch):
 
     assert result.is_career_related is True
     assert result.company_name == "Stripe"
+
+
+@pytest.mark.asyncio
+async def test_provider_fallback_preserves_outbound_direction(monkeypatch):
+    provider = PydanticAIExtractionProvider(api_key="test-api-key")
+
+    async def fake_failing_run(prompt: str):
+        from pydantic_ai.exceptions import ModelUnavailableError
+        raise ModelUnavailableError("gemini-3.5-flash-lite", "503 unavailable")
+
+    provider.agent = types.SimpleNamespace(run=fake_failing_run)
+    monkeypatch.setattr("app.integrations.llm.pydantic_ai_provider.settings.RELAYN_ENV", "production")
+    monkeypatch.setattr("app.integrations.llm.pydantic_ai_provider.settings.AI_PROVIDER", "gemini")
+
+    result = await provider.extract_email(
+        sender="me@example.com",
+        recipients=["founder@hevodata.com"],
+        subject="Exploring SDE Opportunities at Hevo Data",
+        body_plain="Hi, reaching out about open roles.",
+        direction="outbound",
+    )
+
+    assert result.is_career_related is True
+    assert result.lifecycle_intent == "candidate_outreach"
+    assert result.opportunity_type == "lead"
