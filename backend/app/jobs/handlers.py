@@ -16,7 +16,7 @@ class SyncMailboxHandler:
     async def handle(self, payload: dict[str, Any]) -> None:
         trigger = payload.get("trigger", "scheduled")
         logger.info("Executing sync_mailbox job (trigger=%s)", trigger)
-        await self.sync_service.sync_mailbox(trigger=trigger)
+        await self.sync_service.sync_mailbox(trigger=trigger, drain_on_resync=True)
 
 
 class ProcessEmailHandler:

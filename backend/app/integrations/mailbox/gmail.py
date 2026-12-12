@@ -11,6 +11,8 @@ from app.integrations.mailbox.gateway import IngestedMessage, SyncResult
 
 logger = logging.getLogger("relayn.gmail_gateway")
 
+SKIPPED_GMAIL_LABELS = {"DRAFT", "SPAM", "TRASH"}
+
 # Production-grade software engineering career search query
 # Combines ATS domains, candidate lifecycle keywords, outbound outreach in Sent, and excludes ecommerce/order receipts
 SWE_CAREER_GMAIL_QUERY = (
@@ -72,15 +74,17 @@ class GmailGateway:
         after_history_id: str | None = None,
         limit: int = 50,
         query_override: str | None = None,
+        fallback_after_date: datetime.date | None = None,
+        page_token: str | None = None,
     ) -> SyncResult:
         service = self._get_service()
 
-        if after_history_id and not query_override:
+        if after_history_id and not query_override and not page_token:
             # Incremental sync with history.list (paginated, messageAdded only)
             try:
                 ordered_msg_ids: list[str] = []
                 seen_msg_ids: set[str] = set()
-                page_token: str | None = None
+                history_page_token: str | None = None
                 cursor_history_id = after_history_id
                 latest_mailbox_history_id = after_history_id
                 truncated = False
@@ -94,7 +98,7 @@ class GmailGateway:
                             startHistoryId=after_history_id,
                             historyTypes=["messageAdded"],
                             maxResults=500,
-                            pageToken=page_token,
+                            pageToken=history_page_token,
                         )
                         .execute()
                     )
@@ -103,11 +107,13 @@ class GmailGateway:
                     histories = history_resp.get("history", [])
 
                     for h in histories:
-                        added_ids = [
-                            added["message"]["id"]
-                            for added in h.get("messagesAdded", [])
-                            if added.get("message", {}).get("id")
-                        ]
+                        added_ids = []
+                        for added in h.get("messagesAdded", []):
+                            msg_obj = added.get("message", {})
+                            msg_id = msg_obj.get("id")
+                            msg_labels = set(msg_obj.get("labelIds") or [])
+                            if msg_id and not (msg_labels & SKIPPED_GMAIL_LABELS):
+                                added_ids.append(msg_id)
                         new_in_record = [mid for mid in added_ids if mid not in seen_msg_ids]
                         if ordered_msg_ids and len(ordered_msg_ids) + len(new_in_record) > limit:
                             truncated = True
@@ -121,13 +127,13 @@ class GmailGateway:
                     if truncated:
                         break
 
-                    page_token = history_resp.get("nextPageToken")
-                    if not page_token:
+                    history_page_token = history_resp.get("nextPageToken")
+                    if not history_page_token:
                         cursor_history_id = latest_mailbox_history_id
                         break
 
                 messages = []
-                for mid in ordered_msg_ids[:limit]:
+                for mid in ordered_msg_ids:
                     msg = self._fetch_message_detail(service, mid)
                     if msg:
                         messages.append(msg)
@@ -141,10 +147,20 @@ class GmailGateway:
                 # If history cursor has expired (HTTP 404), fallback to query search
                 logger.warning("history.list failed or expired: %s; falling back to query search", e)
 
+        # Capture mailbox history boundary before listing so messages arriving during pagination are caught next sync
+        new_history_id = self._fetch_profile_history_id(service) if page_token is None else None
+
         # Initial, fallback, or explicit backfill query search
-        search_query = query_override or SWE_CAREER_GMAIL_QUERY
+        if query_override:
+            search_query = query_override
+        elif fallback_after_date is not None:
+            gmail_after = (fallback_after_date - datetime.timedelta(days=1)).strftime("%Y/%m/%d")
+            search_query = f"({SWE_CAREER_GMAIL_QUERY}) after:{gmail_after}"
+        else:
+            search_query = SWE_CAREER_GMAIL_QUERY
+
         msg_stubs = []
-        page_token = None
+        current_page_token = page_token
         while len(msg_stubs) < limit:
             batch_size = min(limit - len(msg_stubs), 500)
             search_resp = (
@@ -154,16 +170,17 @@ class GmailGateway:
                     userId="me",
                     q=search_query,
                     maxResults=batch_size,
-                    pageToken=page_token,
+                    pageToken=current_page_token,
                 )
                 .execute()
             )
             stubs = search_resp.get("messages", [])
             if not stubs:
+                current_page_token = None
                 break
             msg_stubs.extend(stubs)
-            page_token = search_resp.get("nextPageToken")
-            if not page_token:
+            current_page_token = search_resp.get("nextPageToken")
+            if not current_page_token:
                 break
 
         messages = []
@@ -172,19 +189,6 @@ class GmailGateway:
             if msg:
                 messages.append(msg)
             time.sleep(0.08)  # Polite pacing to respect Gmail API per-minute limits
-
-        # Safe profile fetch with retry
-        new_history_id = None
-        for _ in range(3):
-            try:
-                profile = service.users().getProfile(userId="me").execute()
-                new_history_id = profile.get("historyId")
-                break
-            except Exception as e:
-                if "rateLimitExceeded" in str(e) or "403" in str(e):
-                    time.sleep(5)
-                else:
-                    break
 
         if not new_history_id and messages:
             # Fallback to highest history ID among fetched messages
@@ -195,8 +199,22 @@ class GmailGateway:
         return SyncResult(
             messages=messages,
             new_history_id=new_history_id,
-            has_more=bool(page_token),
+            has_more=bool(current_page_token),
+            next_page_token=current_page_token,
         )
+
+    def _fetch_profile_history_id(self, service: Any) -> str | None:
+        """Fetches the current Gmail profile historyId with brief rate-limit retry."""
+        for _ in range(3):
+            try:
+                profile = service.users().getProfile(userId="me").execute()
+                return profile.get("historyId")
+            except Exception as e:
+                if "rateLimitExceeded" in str(e) or "403" in str(e):
+                    time.sleep(5)
+                else:
+                    break
+        return None
 
     def _fetch_message_detail(self, service: Any, message_id: str) -> IngestedMessage | None:
         max_retries = 4
@@ -227,6 +245,9 @@ class GmailGateway:
                 snippet = full_msg.get("snippet", "")
                 body_plain = self._extract_plain_text(full_msg.get("payload", {})) or snippet
                 label_ids = full_msg.get("labelIds", [])
+                if set(label_ids) & SKIPPED_GMAIL_LABELS:
+                    logger.debug("Skipping Gmail message %s with excluded labels %s", message_id, label_ids)
+                    return None
                 direction = "outbound" if "SENT" in label_ids else "inbound"
 
                 return IngestedMessage(
@@ -244,6 +265,11 @@ class GmailGateway:
                 )
             except Exception as e:
                 err_str = str(e)
+                status_code = getattr(getattr(e, "resp", None), "status", None)
+                if status_code == 404 or "Requested entity was not found" in err_str or "'reason': 'notFound'" in err_str:
+                    # Deleted emails and discarded/sent Gmail drafts appear in history.list but 404 on messages.get
+                    logger.info("Skipping Gmail message %s: no longer exists in mailbox (404 notFound).", message_id)
+                    return None
                 if ("rateLimitExceeded" in err_str or "403" in err_str or "429" in err_str) and attempt < max_retries - 1:
                     backoff = 6 * (attempt + 1)
                     logger.warning("Gmail rate limit encountered on message %s; sleeping %ds before retry...", message_id, backoff)

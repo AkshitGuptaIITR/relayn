@@ -25,3 +25,4 @@ class SyncResult(BaseModel):
     messages: list[IngestedMessage]
     new_history_id: str | None = None
     has_more: bool = False
+    next_page_token: str | None = None

@@ -237,3 +237,319 @@ async def test_backfill_query_override_preserves_existing_cursor():
     async with async_session_factory() as session:
         mb = (await session.execute(select(MailboxAccount).limit(1))).scalar_one()
         assert mb.last_history_id == "9999"
+
+
+@pytest.mark.asyncio
+async def test_resync_drains_all_batches_from_last_cursor():
+    import datetime
+    from app.integrations.mailbox.gateway import IngestedMessage, SyncResult
+
+    calls: list[str | None] = []
+
+    class PagedHistoryGateway:
+        async def fetch_messages(self, after_history_id=None, limit=50):
+            calls.append(after_history_id)
+            now = datetime.datetime.now(datetime.timezone.utc)
+            if after_history_id == "100":
+                return SyncResult(
+                    messages=[
+                        IngestedMessage(
+                            gmail_message_id="msg_p1_1",
+                            gmail_thread_id="t_p1_1",
+                            history_id="101",
+                            sender="recruiter@acme.io",
+                            recipients=["owner@relayn.local"],
+                            subject="Screen 1",
+                            sent_at=now,
+                            body_plain="Body 1",
+                        ),
+                        IngestedMessage(
+                            gmail_message_id="msg_p1_2",
+                            gmail_thread_id="t_p1_2",
+                            history_id="102",
+                            sender="recruiter@beta.io",
+                            recipients=["owner@relayn.local"],
+                            subject="Screen 2",
+                            sent_at=now,
+                            body_plain="Body 2",
+                        ),
+                    ],
+                    new_history_id="102",
+                    has_more=True,
+                )
+            if after_history_id == "102":
+                return SyncResult(
+                    messages=[
+                        IngestedMessage(
+                            gmail_message_id="msg_p2_1",
+                            gmail_thread_id="t_p2_1",
+                            history_id="103",
+                            sender="recruiter@gamma.io",
+                            recipients=["owner@relayn.local"],
+                            subject="Screen 3",
+                            sent_at=now,
+                            body_plain="Body 3",
+                        ),
+                    ],
+                    new_history_id="105",
+                    has_more=False,
+                )
+            return SyncResult(messages=[], new_history_id=after_history_id, has_more=False)
+
+    async with async_session_factory() as session:
+        await session.execute(EmailMessage.__table__.delete())
+        await session.execute(Job.__table__.delete())
+        await session.execute(MailboxAccount.__table__.delete())
+        session.add(
+            MailboxAccount(
+                email_address="owner@relayn.local",
+                sync_status="idle",
+                last_history_id="100",
+                last_synced_at=datetime.datetime(2026, 12, 1, 10, 0, tzinfo=datetime.timezone.utc),
+            )
+        )
+        await session.commit()
+
+    sync_service = MailboxSyncService(gateway=PagedHistoryGateway())
+    count = await sync_service.sync_mailbox(
+        trigger="manual_trigger",
+        limit=2,
+        drain_on_resync=True,
+    )
+    assert count == 3
+    assert calls == ["100", "102"]
+
+    async with async_session_factory() as session:
+        mb = (await session.execute(select(MailboxAccount).limit(1))).scalar_one()
+        assert mb.last_history_id == "105"
+        assert mb.sync_status == "idle"
+        assert mb.last_synced_at > datetime.datetime(2026, 12, 1, 10, 0, tzinfo=datetime.timezone.utc)
+
+
+@pytest.mark.asyncio
+async def test_expired_history_fallback_scopes_to_last_sync_and_drains_pages(monkeypatch):
+    import base64
+    import datetime
+    from app.integrations.mailbox.gmail import GmailGateway, SWE_CAREER_GMAIL_QUERY
+
+    list_calls: list[dict] = []
+    encoded_body = base64.urlsafe_b64encode(b"Interview invitation for Backend Engineer.").decode("ascii")
+
+    class FakeExec:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def execute(self):
+            return self._payload
+
+    class ExpiredHistory:
+        def list(self, **kwargs):
+            raise RuntimeError("404 HistoryId expired")
+
+    class FakeMessages:
+        def list(self, **kwargs):
+            list_calls.append(kwargs)
+            token = kwargs.get("pageToken")
+            if token is None:
+                return FakeExec({
+                    "messages": [{"id": "gm_1"}, {"id": "gm_2"}],
+                    "nextPageToken": "tok_page2",
+                })
+            return FakeExec({
+                "messages": [{"id": "gm_3"}],
+            })
+
+        def get(self, userId, id, format):
+            return FakeExec({
+                "id": id,
+                "threadId": f"t_{id}",
+                "historyId": "750",
+                "internalDate": "1796118227000",
+                "labelIds": ["INBOX"],
+                "snippet": "Interview invite",
+                "payload": {
+                    "mimeType": "text/plain",
+                    "headers": [
+                        {"name": "From", "value": "talent@acme.io"},
+                        {"name": "To", "value": "owner@relayn.local"},
+                        {"name": "Subject", "value": f"Interview {id}"},
+                    ],
+                    "body": {"data": encoded_body},
+                },
+            })
+
+    class FakeUsers:
+        def history(self):
+            return ExpiredHistory()
+
+        def messages(self):
+            return FakeMessages()
+
+        def getProfile(self, userId):
+            return FakeExec({"historyId": "9001"})
+
+    class FakeService:
+        def users(self):
+            return FakeUsers()
+
+    gateway = GmailGateway.__new__(GmailGateway)
+    monkeypatch.setattr(gateway, "_get_service", lambda: FakeService())
+    monkeypatch.setattr("app.integrations.mailbox.gmail.time.sleep", lambda *_: None)
+
+    async with async_session_factory() as session:
+        await session.execute(EmailMessage.__table__.delete())
+        await session.execute(Job.__table__.delete())
+        await session.execute(MailboxAccount.__table__.delete())
+        session.add(
+            MailboxAccount(
+                email_address="owner@relayn.local",
+                sync_status="idle",
+                last_history_id="100",
+                last_synced_at=datetime.datetime(2026, 12, 5, 14, 0, tzinfo=datetime.timezone.utc),
+            )
+        )
+        await session.commit()
+
+    sync_service = MailboxSyncService(gateway=gateway)
+    count = await sync_service.sync_mailbox(
+        trigger="manual_trigger",
+        limit=2,
+        drain_on_resync=True,
+    )
+    assert count == 3
+    expected_query = f"({SWE_CAREER_GMAIL_QUERY}) after:2026/12/04"
+    assert [c["q"] for c in list_calls] == [expected_query, expected_query]
+    assert [c["pageToken"] for c in list_calls] == [None, "tok_page2"]
+
+    async with async_session_factory() as session:
+        mb = (await session.execute(select(MailboxAccount).limit(1))).scalar_one()
+        assert mb.last_history_id == "9001"
+        assert mb.sync_status == "idle"
+
+
+@pytest.mark.asyncio
+async def test_api_sync_trigger_drains_remaining_synthetic_emails():
+    from httpx import ASGITransport, AsyncClient
+    from app.auth.dependencies import require_authenticated_owner
+    from app.main import app
+
+    async with async_session_factory() as session:
+        await session.execute(EmailMessage.__table__.delete())
+        await session.execute(Job.__table__.delete())
+        await session.execute(MailboxAccount.__table__.delete())
+        await session.commit()
+
+    app.dependency_overrides[require_authenticated_owner] = lambda: {
+        "authenticated": True,
+        "csrf_token": "test_csrf",
+    }
+    try:
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            # First sync (initial): bounded to 200
+            r1 = await client.post("/api/sync/trigger")
+            assert r1.status_code == 200
+            assert r1.json()["new_messages"] == 200
+
+            # Second sync (UI resync): drains all remaining synthetic emails since last sync
+            r2 = await client.post("/api/sync/trigger")
+            assert r2.status_code == 200
+            assert r2.json()["new_messages"] == 100
+
+            # Purge resets both last_history_id and last_synced_at
+            r_purge = await client.post("/api/settings/purge")
+            assert r_purge.status_code == 200
+    finally:
+        app.dependency_overrides.pop(require_authenticated_owner, None)
+
+    async with async_session_factory() as session:
+        mb = (await session.execute(select(MailboxAccount).limit(1))).scalar_one()
+        assert mb.last_history_id is None
+        assert mb.last_synced_at is None
+        assert mb.sync_status == "idle"
+
+
+@pytest.mark.asyncio
+async def test_gmail_history_skips_drafts_and_404_deleted_messages(monkeypatch, caplog):
+    import base64
+    import logging
+    from app.integrations.mailbox.gmail import GmailGateway
+
+    fetched_ids: list[str] = []
+    encoded_body = base64.urlsafe_b64encode(b"Recruiter reply").decode("ascii")
+
+    class FakeExec:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def execute(self):
+            return self._payload
+
+    class FakeNotFoundExec:
+        def execute(self):
+            raise RuntimeError(
+                "HttpError 404 when requesting messages/deleted_1: "
+                "\"Requested entity was not found.\" Details: \"[{'reason': 'notFound'}]\""
+            )
+
+    class FakeHistory:
+        def list(self, **kwargs):
+            return FakeExec({
+                "historyId": "500",
+                "history": [
+                    {
+                        "id": "201",
+                        "messagesAdded": [
+                            {"message": {"id": "draft_1", "labelIds": ["DRAFT"]}},
+                            {"message": {"id": "spam_1", "labelIds": ["SPAM"]}},
+                            {"message": {"id": "deleted_1", "labelIds": ["INBOX"]}},
+                            {"message": {"id": "valid_1", "labelIds": ["INBOX"]}},
+                        ],
+                    }
+                ],
+            })
+
+    class FakeMessages:
+        def get(self, userId, id, format):
+            fetched_ids.append(id)
+            if id == "deleted_1":
+                return FakeNotFoundExec()
+            return FakeExec({
+                "id": id,
+                "threadId": f"t_{id}",
+                "historyId": "201",
+                "internalDate": "1796118227000",
+                "labelIds": ["INBOX"],
+                "snippet": "Recruiter reply",
+                "payload": {
+                    "mimeType": "text/plain",
+                    "headers": [
+                        {"name": "From", "value": "talent@acme.io"},
+                        {"name": "To", "value": "owner@relayn.local"},
+                        {"name": "Subject", "value": "Interview"},
+                    ],
+                    "body": {"data": encoded_body},
+                },
+            })
+
+    class FakeUsers:
+        def history(self):
+            return FakeHistory()
+
+        def messages(self):
+            return FakeMessages()
+
+    class FakeService:
+        def users(self):
+            return FakeUsers()
+
+    gateway = GmailGateway.__new__(GmailGateway)
+    monkeypatch.setattr(gateway, "_get_service", lambda: FakeService())
+
+    with caplog.at_level(logging.ERROR, logger="relayn.gmail_gateway"):
+        res = await gateway.fetch_messages(after_history_id="200", limit=10)
+
+    assert fetched_ids == ["deleted_1", "valid_1"]
+    assert [m.gmail_message_id for m in res.messages] == ["valid_1"]
+    assert res.new_history_id == "500"
+    assert caplog.records == []

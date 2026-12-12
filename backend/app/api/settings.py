@@ -146,6 +146,7 @@ async def purge_all_data(
         mailbox.generation += 1
         new_gen = mailbox.generation
         mailbox.last_history_id = None
+        mailbox.last_synced_at = None
         mailbox.sync_status = "idle"
         mailbox.sync_error = None
 

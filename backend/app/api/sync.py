@@ -20,7 +20,10 @@ async def trigger_sync(
     """Manually triggers mailbox sync and enqueues email processing jobs."""
     sync_service = MailboxSyncService()
     try:
-        new_count = await sync_service.sync_mailbox(trigger="manual_trigger")
+        new_count = await sync_service.sync_mailbox(
+            trigger="manual_trigger",
+            drain_on_resync=True,
+        )
         return SyncTriggerResponse(
             message=f"Mailbox sync completed successfully. Ingested {new_count} new messages.",
             new_messages=new_count,
