@@ -91,7 +91,45 @@ export function sanitizeExternalUrl(url: string | null | undefined): string | nu
   }
 }
 
-export function buildGmailThreadUrl(threadId: string | null | undefined): string | null {
+/** Link to a thread in the connected account, which matters when several Google accounts are signed in. */
+export function buildGmailThreadUrl(
+  threadId: string | null | undefined,
+  account?: string | null
+): string | null {
   if (!threadId || !threadId.trim()) return null
-  return `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(threadId.trim())}`
+  const selector = account ? `?authuser=${encodeURIComponent(account)}` : 'u/0/'
+  return `https://mail.google.com/mail/${selector}#all/${encodeURIComponent(threadId.trim())}`
+}
+
+export function formatTime(value: string | null | undefined, timeZone = 'UTC'): string {
+  return formatDate(value, timeZone, {
+    year: undefined,
+    month: undefined,
+    day: undefined,
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+/** Calendar date such as 2026-12-24 in a timezone. */
+export function dayInZone(date: Date, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone }).format(date)
+  } catch {
+    return new Intl.DateTimeFormat('en-CA').format(date)
+  }
+}
+
+export function shiftDay(day: string, count: number): string {
+  const date = new Date(`${day}T12:00:00Z`)
+  date.setUTCDate(date.getUTCDate() + count)
+  return date.toISOString().slice(0, 10)
+}
+
+/** "Today", "Tomorrow", "Yesterday" or a short date. */
+export function relativeDay(day: string, today: string): string {
+  if (day === today) return 'Today'
+  if (day === shiftDay(today, 1)) return 'Tomorrow'
+  if (day === shiftDay(today, -1)) return 'Yesterday'
+  return formatDate(day, 'UTC', { weekday: 'short', year: undefined })
 }

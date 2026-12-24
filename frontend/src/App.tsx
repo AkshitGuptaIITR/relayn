@@ -1,9 +1,11 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from './app/auth-context'
 import { AppLayout } from './app/app-layout'
 import { ProtectedRoute } from './app/protected-route'
+import { Plus } from 'lucide-react'
+import { Button } from './components/ui/button'
 import { ErrorBoundary } from './components/error-boundary'
 import { Skeleton } from './components/ui/skeleton'
 
@@ -19,6 +21,11 @@ const OpportunityList = lazy(() =>
 const OpportunityDetailView = lazy(() =>
   import('./features/opportunities/opportunity-detail').then((m) => ({
     default: m.OpportunityDetailView,
+  }))
+)
+const AddOpportunityDialog = lazy(() =>
+  import('./features/opportunities/opportunity-dialogs').then((m) => ({
+    default: m.AddOpportunityDialog,
   }))
 )
 const ReviewQueuePage = lazy(() =>
@@ -55,6 +62,7 @@ function RouteFallback() {
 
 function OpportunitiesPage() {
   const { opportunityId } = useParams<{ opportunityId: string }>()
+  const [isAdding, setIsAdding] = useState(false)
 
   if (opportunityId) {
     return <OpportunityDetailView opportunityId={opportunityId} />
@@ -62,16 +70,29 @@ function OpportunitiesPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-ink text-balance">
-          Opportunities & Pipeline
-        </h1>
-        <p className="mt-1 text-sm text-ink-muted">
-          Track formal applications separately from inbound recruiter leads and interview loops.
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink text-balance">Opportunities</h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Every application, cold email and lead, with its stage and channel.
+          </p>
+        </div>
+        <Button
+          size="sm"
+          className="self-start sm:self-auto"
+          leftIcon={<Plus className="h-3.5 w-3.5" />}
+          onClick={() => setIsAdding(true)}
+        >
+          Add by hand
+        </Button>
       </div>
 
       <OpportunityList />
+      {isAdding && (
+        <Suspense fallback={null}>
+          <AddOpportunityDialog onClose={() => setIsAdding(false)} />
+        </Suspense>
+      )}
     </div>
   )
 }

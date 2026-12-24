@@ -1,343 +1,255 @@
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, CheckSquare, Clock, RefreshCw, X } from 'lucide-react'
+import { Check, MailCheck } from 'lucide-react'
 import { useAuth } from '../../app/use-auth'
 import { apiClient } from '../../lib/api'
 import { cn } from '../../lib/cn'
-import { formatDate, formatNumber } from '../../lib/format'
-import { queryKeys } from '../../lib/query-keys'
+import { dayInZone, formatNumber, relativeDay, sanitizeExternalUrl, shiftDay } from '../../lib/format'
+import { queryKeys, refreshCareerData } from '../../lib/query-keys'
 import { STAGE_META } from '../../lib/stage-meta'
 import type { FollowUpDirectoryItem } from '../../types/career'
+import type { Nudge, NudgeState } from '../../types/planner'
 import { Alert } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card'
+import { Card } from '../../components/ui/card'
 import { EmptyState } from '../../components/ui/empty-state'
+import { Menu } from '../../components/ui/menu'
 import { Skeleton } from '../../components/ui/skeleton'
+import { AddContactDialog, LogContactDialog } from '../opportunities/opportunity-dialogs'
+import { DraftDialog, type DraftTarget } from './draft-dialog'
+import { TasksPanel } from './tasks-panel'
 
-type TabKey = 'pending' | 'resolved'
+type Tab = NudgeState | 'tasks'
+
+const TABS: Array<{ key: Tab; label: string; hint: string; empty: string }> = [
+  {
+    key: 'now',
+    label: 'Write now',
+    hint: 'People who are waiting for you, and conversations that have been quiet long enough.',
+    empty: 'Nobody needs a message from you today.',
+  },
+  {
+    key: 'later',
+    label: 'Later',
+    hint: 'Too early to write again. Each one moves to "Write now" on its date.',
+    empty: 'No follow-ups are planned.',
+  },
+  {
+    key: 'needs_contact',
+    label: 'Need a contact',
+    hint: 'You marked everyone here as the wrong person. Add the right one to go on.',
+    empty: 'Every open conversation has someone to write to.',
+  },
+  {
+    key: 'quiet',
+    label: 'No answer',
+    hint: 'You wrote three times or more without an answer. Spend your time elsewhere.',
+    empty: 'Nothing here.',
+  },
+  { key: 'tasks', label: 'Tasks', hint: '', empty: '' },
+]
+
+const KIND_LABEL: Record<Nudge['kind'], string> = {
+  reply: 'Reply',
+  thank_you: 'Thank-you',
+  follow_up: 'Follow-up',
+  last_follow_up: 'Last follow-up',
+}
 
 export function FollowUpsPage() {
   const queryClient = useQueryClient()
   const { auth } = useAuth()
-  const timeZone = auth?.timezone || 'UTC'
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [draftFor, setDraftFor] = useState<DraftTarget | null>(null)
+  const [contactFor, setContactFor] = useState<string | null>(null)
+  const [logFor, setLogFor] = useState<string | null>(null)
 
-  const [activeTab, setActiveTab] = useState<TabKey>('pending')
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [resolvingKey, setResolvingKey] = useState<string | null>(null)
+  const today = dayInZone(new Date(), auth?.timezone || 'UTC')
+  const tab = TABS.find((t) => t.key === searchParams.get('tab')) ?? TABS[0]
 
-  const {
-    data: tasks = [],
-    isLoading,
-    isError,
-    error,
-    refetch,
-  } = useQuery<FollowUpDirectoryItem[]>({
+  const { data: nudges, error } = useQuery<Nudge[]>({
+    queryKey: queryKeys.nudges,
+    queryFn: () => apiClient<Nudge[]>('/api/nudges'),
+    refetchInterval: 60_000,
+  })
+  const { data: tasks = [] } = useQuery<FollowUpDirectoryItem[]>({
     queryKey: queryKeys.followUps,
     queryFn: () => apiClient<FollowUpDirectoryItem[]>('/api/career/follow-ups'),
-    refetchInterval: 10000,
   })
 
-  const resolveMutation = useMutation({
-    mutationFn: ({
-      taskId,
-      action,
-    }: {
-      taskId: string
-      opportunityId: string
-      action: 'completed' | 'dismissed'
-    }) => apiClient(`/api/career/follow-ups/${taskId}/resolve?action=${action}`, { method: 'POST' }),
-    onMutate: ({ taskId, action }) => {
-      setActionError(null)
-      setResolvingKey(`${taskId}:${action}`)
-    },
-    onSuccess: (_data, vars) => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.followUps })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.opportunities })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.analyticsFunnel })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.opportunity(vars.opportunityId) })
-    },
-    onError: (err) => {
-      setActionError(err instanceof Error ? err.message : 'Unable to update follow-up task.')
-    },
-    onSettled: () => {
-      setResolvingKey(null)
-    },
+  const update = useMutation<unknown, Error, { id: string; path: 'sent' | 'snooze' | 'mute'; body?: object }>({
+    mutationFn: ({ id, path, body }) =>
+      apiClient(`/api/nudges/${id}/${path}`, { method: 'POST', body: body && JSON.stringify(body) }),
+    onSuccess: () => refreshCareerData(queryClient),
   })
 
-  const { overdueTasks, upcomingTasks, resolvedTasks } = useMemo(() => {
-    const overdue: FollowUpDirectoryItem[] = []
-    const upcoming: FollowUpDirectoryItem[] = []
-    const resolved: FollowUpDirectoryItem[] = []
+  const countOf = (key: Tab) =>
+    key === 'tasks'
+      ? tasks.filter((t) => t.status === 'pending').length
+      : (nudges ?? []).filter((n) => n.state === key).length
+  const shown = (nudges ?? []).filter((n) => n.state === tab.key)
+  if (tab.key === 'later') shown.sort((a, b) => a.due_on.localeCompare(b.due_on))
 
-    for (const task of tasks) {
-      if (task.status === 'pending') {
-        if (task.is_overdue) overdue.push(task)
-        else upcoming.push(task)
-      } else {
-        resolved.push(task)
-      }
-    }
-
-    return { overdueTasks: overdue, upcomingTasks: upcoming, resolvedTasks: resolved }
-  }, [tasks])
-
-  const pendingCount = overdueTasks.length + upcomingTasks.length
-
-  const renderTaskRow = (task: FollowUpDirectoryItem) => {
-    const stage = STAGE_META[task.opportunity_status] ?? {
-      label: task.opportunity_status,
-      variant: 'neutral' as const,
-    }
-    const isCompleting = resolvingKey === `${task.id}:completed`
-    const isDismissing = resolvingKey === `${task.id}:dismissed`
-    const isResolved = task.status !== 'pending'
-
-    return (
-      <li key={task.id} className="flex flex-col gap-3 p-5 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to={`/opportunities/${task.opportunity_id}`}
-              className="text-sm font-semibold text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
-            >
-              {task.company_name} — {task.role_title}
-            </Link>
-            <Badge variant={stage.variant} dot>
-              {stage.label}
-            </Badge>
-          </div>
-
-          <div
-            className={cn(
-              'text-sm font-medium',
-              isResolved ? 'line-through text-ink-muted' : 'text-ink'
-            )}
-          >
-            {task.title}
-          </div>
-
-          {task.description && (
-            <p className="text-xs text-ink-secondary leading-relaxed max-w-2xl">
-              {task.description}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-            <span
-              className={cn(
-                'inline-flex items-center gap-1',
-                task.is_overdue ? 'font-semibold text-danger' : 'text-ink-muted'
-              )}
-            >
-              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-              Due {formatDate(task.due_date, timeZone)}
-            </span>
-            {task.is_overdue && <Badge variant="danger">Overdue</Badge>}
-            {isResolved && (
-              <Badge variant="neutral">
-                {task.status === 'completed' ? 'Completed' : 'Dismissed'}
-              </Badge>
-            )}
-          </div>
-        </div>
-
-        {task.status === 'pending' && (
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              variant="secondary"
-              size="sm"
-              isLoading={isCompleting}
-              disabled={isDismissing}
-              leftIcon={<Check className="h-3.5 w-3.5" />}
-              onClick={() =>
-                resolveMutation.mutate({
-                  taskId: task.id,
-                  opportunityId: task.opportunity_id,
-                  action: 'completed',
-                })
-              }
-            >
-              Complete
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              isLoading={isDismissing}
-              disabled={isCompleting}
-              leftIcon={<X className="h-3.5 w-3.5" />}
-              onClick={() =>
-                resolveMutation.mutate({
-                  taskId: task.id,
-                  opportunityId: task.opportunity_id,
-                  action: 'dismissed',
-                })
-              }
-            >
-              Dismiss
-            </Button>
-          </div>
-        )}
-      </li>
-    )
+  const selectTab = (key: Tab) => {
+    const next = new URLSearchParams(searchParams)
+    if (key === 'now') next.delete('tab')
+    else next.set('tab', key)
+    setSearchParams(next, { replace: true })
   }
+
+  const titleOf = (nudge: Nudge) =>
+    nudge.contact ? `${nudge.contact.name} at ${nudge.company_name}` : nudge.company_name
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink text-balance">
-            Follow-ups & Commitments
-          </h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Availability replies, take-home deadlines, and recruiter follow-ups extracted from threads.
-          </p>
-        </div>
-
-        <div role="tablist" aria-label="Follow-up status" className="inline-flex rounded-lg border border-border bg-rail p-1 self-start sm:self-auto">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'pending'}
-            onClick={() => setActiveTab('pending')}
-            className={cn(
-              'inline-flex min-h-9 items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-              activeTab === 'pending'
-                ? 'bg-surface text-ink border border-border'
-                : 'text-ink-secondary hover:text-ink border border-transparent'
-            )}
-          >
-            <span>Pending</span>
-            <span className="text-ink-muted tabular-nums">{formatNumber(pendingCount)}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'resolved'}
-            onClick={() => setActiveTab('resolved')}
-            className={cn(
-              'inline-flex min-h-9 items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-              activeTab === 'resolved'
-                ? 'bg-surface text-ink border border-border'
-                : 'text-ink-secondary hover:text-ink border border-transparent'
-            )}
-          >
-            <span>Completed & Dismissed</span>
-            <span className="text-ink-muted tabular-nums">
-              {formatNumber(resolvedTasks.length)}
-            </span>
-          </button>
-        </div>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight text-ink text-balance">Follow-ups</h1>
+        <p className="mt-1 text-sm text-ink-muted">
+          Who to write to, when, and a draft to start from. You send every email yourself.
+        </p>
       </div>
 
-      {actionError && (
-        <Alert variant="danger" onDismiss={() => setActionError(null)}>
-          {actionError}
-        </Alert>
-      )}
+      <div role="tablist" aria-label="Follow-ups" className="flex gap-1 overflow-x-auto rounded-lg border border-border bg-rail p-1">
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={t.key === tab.key}
+            onClick={() => selectTab(t.key)}
+            className={cn(
+              'inline-flex min-h-9 shrink-0 items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+              t.key === tab.key
+                ? 'border-border bg-surface text-ink'
+                : 'border-transparent text-ink-secondary hover:text-ink'
+            )}
+          >
+            {t.label}
+            <span className="text-ink-muted tabular-nums">{formatNumber(countOf(t.key))}</span>
+          </button>
+        ))}
+      </div>
 
-      {isLoading && (
-        <div className="space-y-3" role="status" aria-live="polite" aria-label="Loading follow-ups">
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-24 w-full" />
-        </div>
-      )}
-
-      {isError && (
-        <Alert
-          variant="danger"
-          title="Could not load follow-up tasks"
-          action={
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void refetch()}
-              leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-            >
-              Retry
-            </Button>
-          }
-        >
-          {error instanceof Error ? error.message : 'Unable to fetch follow-ups.'}
-        </Alert>
-      )}
-
-      {!isLoading && !isError && activeTab === 'pending' && pendingCount === 0 && (
-        <EmptyState
-          icon={<CheckSquare className="h-5 w-5" />}
-          title="No pending follow-ups"
-          description="You are caught up on recruiter replies, take-home deadlines, and offer check-ins."
-          action={
-            <Link
-              to="/opportunities"
-              className="inline-flex min-h-10 items-center justify-center rounded-lg border border-border bg-surface px-4 py-2 text-sm font-medium text-ink hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              Browse pipeline
-            </Link>
-          }
-        />
-      )}
-
-      {!isLoading && !isError && activeTab === 'pending' && pendingCount > 0 && (
-        <div className="space-y-6">
-          {overdueTasks.length > 0 && (
+      {tab.key === 'tasks' ? (
+        <TasksPanel />
+      ) : (
+        <>
+          <p className="text-sm text-ink-muted">{tab.hint}</p>
+          {(error || update.error) && <Alert variant="danger">{(error ?? update.error)?.message}</Alert>}
+          {!nudges && !error && <Skeleton className="h-64 w-full" />}
+          {nudges && shown.length === 0 && (
+            <EmptyState icon={<MailCheck className="h-5 w-5" />} title="Nothing to do here" description={tab.empty} />
+          )}
+          {shown.length > 0 && (
             <Card>
-              <CardHeader className="flex-row items-center justify-between space-y-0">
-                <div>
-                  <CardTitle>Overdue</CardTitle>
-                  <CardDescription>Past target date and waiting on a response.</CardDescription>
-                </div>
-                <Badge variant="danger" dot>
-                  {formatNumber(overdueTasks.length)} overdue
-                </Badge>
-              </CardHeader>
-              <CardContent className="p-0">
-                <ul className="divide-y divide-border">{overdueTasks.map(renderTaskRow)}</ul>
-              </CardContent>
+              <ul className="divide-y divide-border">
+                {shown.map((nudge) => {
+                  const stage = STAGE_META[nudge.status]
+                  const thread = sanitizeExternalUrl(nudge.thread_url)
+                  const id = nudge.opportunity_id
+                  return (
+                    <li
+                      key={id}
+                      className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            to={`/opportunities/${id}`}
+                            className="rounded text-sm font-semibold text-ink hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          >
+                            {titleOf(nudge)}
+                          </Link>
+                          <Badge variant={stage?.variant ?? 'neutral'}>{stage?.label ?? nudge.status}</Badge>
+                          {nudge.state !== 'quiet' && (
+                            <Badge variant={nudge.kind === 'reply' ? 'warning' : 'neutral'}>
+                              {KIND_LABEL[nudge.kind]}
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-ink-muted">{nudge.role_title}</p>
+                        <p className="text-sm text-ink-secondary">{nudge.reason}</p>
+                        {nudge.state === 'later' && (
+                          <p className="text-xs font-medium text-ink tabular-nums">
+                            Write: {relativeDay(nudge.due_on, today)}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {nudge.state === 'needs_contact' ? (
+                          <Button variant="secondary" size="sm" onClick={() => setContactFor(id)}>
+                            Add a contact
+                          </Button>
+                        ) : (
+                          <>
+                            {nudge.state === 'now' && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                leftIcon={<Check className="h-3.5 w-3.5" />}
+                                disabled={update.isPending}
+                                onClick={() => update.mutate({ id, path: 'sent' })}
+                              >
+                                Sent
+                              </Button>
+                            )}
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() =>
+                                setDraftFor({
+                                  opportunityId: id,
+                                  title: `${KIND_LABEL[nudge.kind]}: ${titleOf(nudge)}`,
+                                })
+                              }
+                            >
+                              Draft
+                            </Button>
+                          </>
+                        )}
+                        <Menu
+                          label={`More options for ${nudge.company_name}`}
+                          items={[
+                            ...(thread
+                              ? [{ label: 'Open in Gmail', onSelect: () => window.open(thread, '_blank', 'noopener') }]
+                              : []),
+                            { label: 'Log LinkedIn or a call', onSelect: () => setLogFor(id) },
+                            ...(nudge.state === 'now'
+                              ? [
+                                  {
+                                    label: 'Remind me in 3 days',
+                                    onSelect: () =>
+                                      update.mutate({ id, path: 'snooze', body: { until: shiftDay(today, 3) } }),
+                                  },
+                                  {
+                                    label: 'Remind me in a week',
+                                    onSelect: () =>
+                                      update.mutate({ id, path: 'snooze', body: { until: shiftDay(today, 7) } }),
+                                  },
+                                ]
+                              : []),
+                            {
+                              label: 'Stop reminders',
+                              onSelect: () => update.mutate({ id, path: 'mute', body: { muted: true } }),
+                            },
+                          ]}
+                        />
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
             </Card>
           )}
-
-          {upcomingTasks.length > 0 && (
-            <Card>
-              <CardHeader className="flex-row items-center justify-between space-y-0">
-                <div>
-                  <CardTitle>Due Soon</CardTitle>
-                  <CardDescription>Upcoming actions ordered by due date.</CardDescription>
-                </div>
-                <Badge variant="warning" dot>
-                  {formatNumber(upcomingTasks.length)} pending
-                </Badge>
-              </CardHeader>
-              <CardContent className="p-0">
-                <ul className="divide-y divide-border">{upcomingTasks.map(renderTaskRow)}</ul>
-              </CardContent>
-            </Card>
-          )}
-        </div>
+        </>
       )}
 
-      {!isLoading && !isError && activeTab === 'resolved' && resolvedTasks.length === 0 && (
-        <EmptyState
-          icon={<Check className="h-5 w-5" />}
-          title="No completed or dismissed tasks yet"
-          description="Follow-ups you complete or dismiss appear here as a reference log."
-        />
-      )}
-
-      {!isLoading && !isError && activeTab === 'resolved' && resolvedTasks.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Resolved History</CardTitle>
-            <CardDescription>Completed and dismissed follow-up items.</CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            <ul className="divide-y divide-border">{resolvedTasks.map(renderTaskRow)}</ul>
-          </CardContent>
-        </Card>
-      )}
+      {draftFor && <DraftDialog target={draftFor} onClose={() => setDraftFor(null)} />}
+      {contactFor && <AddContactDialog opportunityId={contactFor} onClose={() => setContactFor(null)} />}
+      {logFor && <LogContactDialog opportunityId={logFor} onClose={() => setLogFor(null)} />}
     </div>
   )
 }

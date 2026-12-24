@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Database, Mail, RefreshCw, Trash2, Unlink } from 'lucide-react'
+import { Bot, CalendarPlus, Database, Mail, RefreshCw, Trash2, Unlink } from 'lucide-react'
 import { useAuth } from '../../app/use-auth'
 import { apiClient } from '../../lib/api'
 import { formatDateTime, formatNumber } from '../../lib/format'
-import { queryKeys } from '../../lib/query-keys'
+import { queryKeys, refreshCareerData } from '../../lib/query-keys'
 import type {
   LifecycleActionResponse,
   SettingsData,
@@ -17,6 +17,7 @@ import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card'
 import { ConfirmDialog } from '../../components/ui/confirm-dialog'
+import { Input } from '../../components/ui/input'
 import { Select } from '../../components/ui/select'
 import { Skeleton } from '../../components/ui/skeleton'
 
@@ -44,6 +45,8 @@ function formatOAuthError(code: string): string {
       return 'Could not exchange Google authorization code for tokens. Verify your OAuth client credentials and redirect URI.'
     case 'profile_fetch_failed':
       return 'Connected with Google, but failed to fetch your Gmail profile address.'
+    case 'gmail_permission_missing':
+      return 'Gmail access was not granted. Connect again and leave the Gmail box ticked.'
     case 'missing_oauth_params':
       return 'Google callback was missing authorization parameters.'
     default:
@@ -80,6 +83,9 @@ export function SettingsPage() {
 
   const [draftTimezone, setDraftTimezone] = useState<string | null>(null)
   const [draftDemoMode, setDraftDemoMode] = useState<boolean | null>(null)
+  const [draftName, setDraftName] = useState<string | null>(null)
+  const [draftOutreachGoal, setDraftOutreachGoal] = useState<string | null>(null)
+  const [draftApplicationGoal, setDraftApplicationGoal] = useState<string | null>(null)
 
   const {
     data: settings,
@@ -118,6 +124,10 @@ export function SettingsPage() {
   const selectedTimezone = draftTimezone ?? settings?.timezone ?? 'UTC'
   const selectedDemoMode = draftDemoMode ?? settings?.is_demo_mode ?? false
 
+  const selectedName = draftName ?? settings?.owner_name ?? ''
+  const selectedOutreachGoal = draftOutreachGoal ?? String(settings?.weekly_outreach_goal ?? '')
+  const selectedApplicationGoal = draftApplicationGoal ?? String(settings?.weekly_application_goal ?? '')
+
   const updatePrefsMutation = useMutation({
     mutationFn: (payload: UpdateSettingsRequest) =>
       apiClient<SettingsData>('/api/settings', {
@@ -128,8 +138,11 @@ export function SettingsPage() {
       queryClient.setQueryData(queryKeys.settings, updated)
       setDraftTimezone(null)
       setDraftDemoMode(null)
+      setDraftName(null)
+      setDraftOutreachGoal(null)
+      setDraftApplicationGoal(null)
       await refreshAuth()
-      void queryClient.invalidateQueries({ queryKey: queryKeys.analyticsFunnel })
+      void refreshCareerData(queryClient)
       setBanner({ variant: 'success', message: 'Workspace preferences saved.' })
     },
     onError: (err) => {
@@ -222,6 +235,9 @@ export function SettingsPage() {
     updatePrefsMutation.mutate({
       timezone: selectedTimezone,
       is_demo_mode: selectedDemoMode,
+      owner_name: selectedName.trim() || null,
+      weekly_outreach_goal: Number(selectedOutreachGoal) || null,
+      weekly_application_goal: Number(selectedApplicationGoal) || null,
     })
   }
 
@@ -291,9 +307,9 @@ export function SettingsPage() {
                   <Mail className="h-5 w-5" />
                 </div>
                 <div>
-                  <CardTitle>Gmail Integration</CardTitle>
+                  <CardTitle>Google account</CardTitle>
                   <CardDescription>
-                    Google OAuth 2.0 with strictly read-only mailbox scope.
+                    Read-only access. Relayn cannot send, change or delete anything.
                   </CardDescription>
                 </div>
               </div>
@@ -329,8 +345,16 @@ export function SettingsPage() {
                   <dd className="mt-0.5 font-medium capitalize text-ink">{settings.sync_status}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs text-ink-muted">Granted Scope</dt>
-                  <dd className="mt-0.5 font-mono text-xs text-ink-secondary">gmail.readonly</dd>
+                  <dt className="text-xs text-ink-muted">Calendar</dt>
+                  <dd className="mt-0.5 font-medium text-ink">
+                    {!settings.has_calendar_access
+                      ? 'Not connected'
+                      : settings.calendar_error
+                      ? 'Sync error'
+                      : settings.calendar_synced_at
+                      ? `Synced ${formatDateTime(settings.calendar_synced_at, settings.timezone)}`
+                      : 'Connected, first sync pending'}
+                  </dd>
                 </div>
               </dl>
 
@@ -338,6 +362,28 @@ export function SettingsPage() {
                 <Alert variant="info" title="Google OAuth not configured in .env">
                   Add <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> to your
                   root <code>.env</code> file and restart the backend to connect a real Gmail inbox.
+                </Alert>
+              )}
+
+              {settings.calendar_error && <Alert variant="warning">{settings.calendar_error}</Alert>}
+              {settings.has_google_credentials && !settings.has_calendar_access && (
+                <Alert
+                  variant="info"
+                  title="Add your calendar"
+                  action={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      isLoading={connectGoogleMutation.isPending}
+                      leftIcon={<CalendarPlus className="h-4 w-4" />}
+                      onClick={() => connectGoogleMutation.mutate()}
+                    >
+                      Add calendar
+                    </Button>
+                  }
+                >
+                  Booked interviews then appear by themselves, with the right time and meeting link. Google asks for
+                  permission again, and only events about your job search are stored.
                 </Alert>
               )}
 
@@ -370,12 +416,40 @@ export function SettingsPage() {
             <CardHeader>
               <CardTitle>Workspace Preferences</CardTitle>
               <CardDescription>
-                Configure your display time zone and local fixture mode.
+                Your name, weekly goals and time zone.
               </CardDescription>
             </CardHeader>
             <CardContent>
               <form onSubmit={handleSavePrefs} className="space-y-4">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Input
+                    label="Your name"
+                    value={selectedName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    maxLength={128}
+                    autoComplete="name"
+                    hint="Signs your drafts. Empty means the name on your sent emails."
+                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <Input
+                      label="Cold emails a week"
+                      type="number"
+                      min={0}
+                      max={500}
+                      value={selectedOutreachGoal}
+                      onChange={(e) => setDraftOutreachGoal(e.target.value)}
+                      hint="Goal, optional"
+                    />
+                    <Input
+                      label="Applications a week"
+                      type="number"
+                      min={0}
+                      max={500}
+                      value={selectedApplicationGoal}
+                      onChange={(e) => setDraftApplicationGoal(e.target.value)}
+                      hint="Goal, optional"
+                    />
+                  </div>
                   <Select
                     label="Display Time Zone"
                     value={selectedTimezone}

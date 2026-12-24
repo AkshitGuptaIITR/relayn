@@ -18,7 +18,7 @@ import { apiClient } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { formatDate, formatNumber } from '../../lib/format'
 import { queryKeys } from '../../lib/query-keys'
-import { ALL_STATUS_OPTIONS, STAGE_META, TYPE_LABELS } from '../../lib/stage-meta'
+import { ALL_STATUS_OPTIONS, SOURCE_LABELS, SOURCE_OPTIONS, STAGE_META } from '../../lib/stage-meta'
 import type { OpportunitySummary } from '../../types/career'
 import { Alert } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
@@ -39,6 +39,7 @@ export function OpportunityList() {
 
   const activeType = (searchParams.get('type') as TypeTab) || 'all'
   const activeStatus = searchParams.get('status') || 'all'
+  const activeSource = searchParams.get('source') || 'all'
   const searchQuery = searchParams.get('q') || ''
   const viewMode = (searchParams.get('view') as ViewMode) || 'table'
 
@@ -68,6 +69,7 @@ export function OpportunityList() {
     const next = new URLSearchParams(searchParams)
     next.delete('type')
     next.delete('status')
+    next.delete('source')
     next.delete('q')
     setSearchParams(next, { replace: true })
   }
@@ -86,6 +88,8 @@ export function OpportunityList() {
     const q = searchQuery.trim().toLowerCase()
     return opportunities.filter((opp) => {
       if (activeType !== 'all' && opp.opportunity_type !== activeType) return false
+
+      if (activeSource !== 'all' && (opp.source ?? 'other') !== activeSource) return false
 
       if (activeStatus === 'active') {
         if (['rejected', 'withdrawn'].includes(opp.status)) return false
@@ -110,9 +114,10 @@ export function OpportunityList() {
 
       return true
     })
-  }, [opportunities, activeType, activeStatus, searchQuery])
+  }, [opportunities, activeType, activeStatus, activeSource, searchQuery])
 
-  const hasActiveFilters = activeType !== 'all' || activeStatus !== 'all' || searchQuery.trim() !== ''
+  const hasActiveFilters =
+    activeType !== 'all' || activeStatus !== 'all' || activeSource !== 'all' || searchQuery.trim() !== ''
 
   const columns: DataTableColumn<OpportunitySummary>[] = [
     {
@@ -135,13 +140,11 @@ export function OpportunityList() {
       ),
     },
     {
-      key: 'type',
-      header: 'Type',
-      sortValue: (row) => row.opportunity_type,
+      key: 'source',
+      header: 'Channel',
+      sortValue: (row) => SOURCE_LABELS[row.source ?? 'other'],
       render: (row) => (
-        <span className="text-xs font-medium text-ink-secondary">
-          {TYPE_LABELS[row.opportunity_type] ?? row.opportunity_type}
-        </span>
+        <span className="text-xs font-medium text-ink-secondary">{SOURCE_LABELS[row.source ?? 'other']}</span>
       ),
     },
     {
@@ -215,14 +218,14 @@ export function OpportunityList() {
 
   return (
     <div className="space-y-5">
-      {/* Applications vs Recruiter Leads Segmented Tabs + View Toggle */}
+      {/* Applications vs Leads Segmented Tabs + View Toggle */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div role="tablist" aria-label="Opportunity type" className="inline-flex rounded-lg border border-border bg-rail p-1 self-start">
           {(
             [
               { key: 'all', label: 'All Tracked', count: typeCounts.all },
               { key: 'application', label: 'Applications', count: typeCounts.application },
-              { key: 'lead', label: 'Recruiter Leads', count: typeCounts.lead },
+              { key: 'lead', label: 'Leads', count: typeCounts.lead },
             ] as const
           ).map((tab) => {
             const isSelected = activeType === tab.key
@@ -284,7 +287,7 @@ export function OpportunityList() {
 
       {/* Search & Stage Filters */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-end">
-        <div className="sm:col-span-6">
+        <div className="sm:col-span-4">
           <Input
             aria-label="Search opportunities"
             placeholder="Search company, role, location, or domain…"
@@ -306,7 +309,16 @@ export function OpportunityList() {
           />
         </div>
 
-        <div className="sm:col-span-4">
+        <div className="sm:col-span-3">
+          <Select
+            aria-label="Filter by channel"
+            value={activeSource}
+            onChange={(e) => updateParam('source', e.target.value, 'all')}
+            options={[{ value: 'all', label: 'All channels' }, ...SOURCE_OPTIONS]}
+          />
+        </div>
+
+        <div className="sm:col-span-3">
           <Select
             aria-label="Filter by stage"
             value={activeStatus}
@@ -371,7 +383,7 @@ export function OpportunityList() {
           }
           description={
             opportunities.length === 0
-              ? 'Sync your mailbox from Overview or configure Gmail in Settings to populate your pipeline.'
+              ? 'Sync your mailbox from Today or configure Gmail in Settings to populate your pipeline.'
               : 'Clear or adjust your search query and stage filter to view tracked roles.'
           }
           action={
@@ -384,7 +396,7 @@ export function OpportunityList() {
                 to="/"
                 className="inline-flex min-h-10 items-center justify-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
-                Go to Overview
+                Go to Today
               </Link>
             )
           }
@@ -420,7 +432,7 @@ export function OpportunityList() {
                         {opp.company_name}
                       </h2>
                       <p className="mt-0.5 text-xs text-ink-muted">
-                        {TYPE_LABELS[opp.opportunity_type] ?? opp.opportunity_type}
+                        {SOURCE_LABELS[opp.source ?? 'other']}
                         {opp.company_domain ? ` · ${opp.company_domain}` : ''}
                       </p>
                     </div>
