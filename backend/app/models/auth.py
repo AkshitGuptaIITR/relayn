@@ -24,6 +24,11 @@ class InstallationState(Base, TimestampMixin):
     # Optional weekly targets shown on the Today page
     weekly_outreach_goal: Mapped[int | None] = mapped_column(Integer, nullable=True)
     weekly_application_goal: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Set after Gemini reported a limit; no email is sent to it before this time
+    ai_paused_until: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ai_pause_is_daily: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    # Limits hit in a row, without a successful call in between
+    ai_limit_hits: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
 
 class AuthAttempt(Base):

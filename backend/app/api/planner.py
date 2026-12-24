@@ -26,6 +26,7 @@ from app.schemas.planner import (
     RecapDTO,
     SnoozeRequest,
 )
+from app.services.ai_pause import get_pause
 from app.services.brief import REPLY_LIKE_TASK, build_brief, build_recap, nudge_title, render_markdown
 from app.services.calendar_sync import link_event
 from app.services.drafts import build_draft, gmail_thread_url
@@ -231,6 +232,7 @@ async def draft_follow_up(
         nudge.contact = contacts[0] if contacts else None
     if payload.kind:
         nudge.kind = payload.kind
+    pause = await get_pause(db, now) if payload.use_ai else None
     draft = await build_draft(
         nudge,
         situations[0][1].messages if situations else [],
@@ -238,8 +240,11 @@ async def draft_follow_up(
         account=await _account(db),
         tz=tz,
         today=today,
-        use_ai=payload.use_ai,
+        use_ai=payload.use_ai and pause is None,
     )
+    if pause:
+        until = f"{pause[0].astimezone(tz):%d %b, %H:%M}"
+        draft.notice = f"Gemini's limit is reached until {until}, so this is the standard draft."
     return DraftDTO.model_validate(draft)
 
 

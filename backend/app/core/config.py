@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     # When Gemini is unavailable, emails wait and are retried. Set to true to use the rule-based
     # extractor instead, which is faster to recover but guesses companies and roles.
+    # Calls to Gemini in any 60 seconds; 0 means no limit. Set it a little below the limit of your plan.
+    GEMINI_REQUESTS_PER_MINUTE: int = 10
     AI_FALLBACK_TO_RULES: bool = False
 
     # Google OAuth (Phase 5)

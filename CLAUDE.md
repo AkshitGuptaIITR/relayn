@@ -68,7 +68,7 @@ pnpm build     # tsc -b && vite build; this is the type check
 - Days are calendar days in the owner's timezone: use `core/clock.py`, never UTC dates.
 
 ### LLM providers (`app/integrations/llm/`)
-`LLMProvider` is a Protocol, and `factory.get_llm_provider()` picks the implementation. `PydanticAIExtractionProvider` runs a Pydantic AI agent on Gemini. On quota or availability errors it raises `ExtractionUnavailableError`, so the job is retried (see `AI_FALLBACK_TO_RULES`). `gemini.py` is an older direct-SDK provider.
+`LLMProvider` is a Protocol, and `factory.get_llm_provider()` picks the implementation. `PydanticAIExtractionProvider` runs a Pydantic AI agent on Gemini. On quota or availability errors it raises `ExtractionUnavailableError`, so the job is retried (see `AI_FALLBACK_TO_RULES`). Wrap every Gemini model in `PacedModel` (`rate_limits.py`), which keeps calls under `GEMINI_REQUESTS_PER_MINUTE`. A 429 becomes `AIRateLimitedError`: the worker then stores one pause for all `AI_JOB_TYPES` (`services/ai_pause.py`) and releases the job without counting the attempt. `gemini.py` is an older direct-SDK provider.
 
 ### Generation fencing
 `MailboxAccount.generation` is stamped on emails and jobs. Purge (`POST /api/settings/purge`) increments it and calls `JobRepository.cancel_generation`, which cancels in-flight work from the old generation. New mailbox-scoped writes must carry the current generation.

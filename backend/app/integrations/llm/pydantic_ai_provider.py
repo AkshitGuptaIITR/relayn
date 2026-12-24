@@ -7,6 +7,7 @@ from pydantic_ai.providers.google import GoogleProvider
 from app.core.config import settings
 from app.integrations.llm.base import ExtractionUnavailableError
 from app.integrations.llm.fixtures import DeterministicFixtureProvider
+from app.integrations.llm.rate_limits import PacedModel, as_rate_limit
 from app.schemas.extraction import EmailExtractionResult
 
 logger = logging.getLogger("relayn.pydantic_ai")
@@ -104,7 +105,7 @@ class PydanticAIExtractionProvider:
                 provider=GoogleProvider(api_key=self.api_key),
             )
             self.agent = Agent(
-                model,
+                PacedModel(model),
                 output_type=EmailExtractionResult,
                 system_prompt=EXTRACTION_SYSTEM_PROMPT,
                 retries=2,
@@ -147,7 +148,8 @@ Email Body:
         except Exception as e:
             err_str = str(e).lower()
             is_capacity_or_quota = (
-                isinstance(e, (ModelUnavailableError, UsageLimitExceeded))
+                as_rate_limit(e) is not None
+                or isinstance(e, (ModelUnavailableError, UsageLimitExceeded))
                 or "503" in err_str
                 or "unavailable" in err_str
                 or "429" in err_str
@@ -166,6 +168,9 @@ Email Body:
                     direction=direction,
                     sent_at=sent_at,
                 )
+            rate_limit = as_rate_limit(e)
+            if rate_limit:
+                raise rate_limit from e
             # Guessing here used to store wrong companies without telling the owner. Waiting is safer:
             # the raw email is already saved, and the job is retried with increasing delays.
             if is_capacity_or_quota:

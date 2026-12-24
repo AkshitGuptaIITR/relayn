@@ -105,6 +105,8 @@ class FreshnessDTO(_FromService):
     waiting_emails: int
     failed_jobs: int
     warnings: list[str]
+    ai_paused_until: datetime.datetime | None = None
+    ai_pause_is_daily: bool = False
 
 
 class BriefDTO(_FromService):

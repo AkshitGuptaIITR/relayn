@@ -22,6 +22,7 @@ from app.models.career import FollowUpTask, Milestone, Opportunity, OpportunityE
 from app.models.jobs import Job
 from app.models.mailbox import EmailMessage, MailboxAccount
 from app.models.planner import BriefActionState, CalendarEvent
+from app.services.ai_pause import get_pause
 from app.services.channels import ChannelStats, channel_insights, load_channel_stats
 from app.services.drafts import gmail_thread_url
 from app.services.matching import TERMINAL_STAGES
@@ -144,6 +145,8 @@ class Freshness:
     waiting_emails: int
     failed_jobs: int
     warnings: list[str]
+    ai_paused_until: datetime.datetime | None = None
+    ai_pause_is_daily: bool = False
 
 
 @dataclass
@@ -528,11 +531,20 @@ async def _freshness(session: AsyncSession, now: datetime.datetime) -> Freshness
                 warnings.append(f"Calendar sync is failing: {mailbox.calendar_error}")
     elif mailbox:
         calendar_state = "demo"
-    if waiting:
+    pause = await get_pause(session, now)
+    if waiting and not pause:
         warnings.append(f"{waiting} email{'s are' if waiting != 1 else ' is'} still waiting to be read by the AI.")
     if failed:
         warnings.append(f"{failed} background job{'s' if failed != 1 else ''} failed. You can retry them in Settings.")
-    return Freshness(mailbox.last_synced_at if mailbox else None, calendar_state, waiting, failed, warnings)
+    return Freshness(
+        last_synced_at=mailbox.last_synced_at if mailbox else None,
+        calendar_state=calendar_state,
+        waiting_emails=waiting,
+        failed_jobs=failed,
+        warnings=warnings,
+        ai_paused_until=pause[0] if pause else None,
+        ai_pause_is_daily=pause[1] if pause else False,
+    )
 
 
 def _goal_action(stats: list[WeekStat], today: datetime.date) -> ActionItem | None:

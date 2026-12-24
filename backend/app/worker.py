@@ -7,7 +7,9 @@ from app.db.session import async_session_factory
 from app.jobs.dispatcher import JobDispatcher
 from app.jobs.handlers import ProcessEmailHandler, SyncCalendarHandler, SyncMailboxHandler
 from app.jobs.repository import JobRepository
+from app.integrations.llm.base import AIRateLimitedError
 from app.models.mailbox import MailboxAccount
+from app.services.ai_pause import AI_JOB_TYPES, end_pause, get_pause, start_pause
 from app.services.sources import backfill_sources
 
 logger = logging.getLogger("relayn.worker")
@@ -100,6 +102,11 @@ class BackgroundWorker:
             return False
 
         async with async_session_factory() as session:
+            if await get_pause(session):
+                # Mail and calendar still sync while Gemini work waits
+                registered_types = [t for t in registered_types if t not in AI_JOB_TYPES]
+                if not registered_types:
+                    return False
             repo = JobRepository(session)
             job = await repo.claim_next_job(
                 job_types=registered_types,
@@ -136,8 +143,16 @@ class BackgroundWorker:
             async with async_session_factory() as session:
                 repo = JobRepository(session)
                 await repo.complete_job(job_id, lease_token)
+                if job_type in AI_JOB_TYPES:
+                    await end_pause(session)
                 await session.commit()
             logger.info("Completed job %s", job_id)
+        except AIRateLimitedError as e:
+            async with async_session_factory() as session:
+                until = await start_pause(session, e)
+                await JobRepository(session).release_job(job_id, lease_token, str(e))
+                await session.commit()
+            logger.warning("%s Reading emails continues at %s.", e, until.isoformat(timespec="minutes"))
         except Exception as e:
             logger.exception("Error executing job %s: %s", job_id, e)
             async with async_session_factory() as session:
@@ -187,7 +202,8 @@ class BackgroundWorker:
                 await session.execute(select(MailboxAccount.generation).limit(1))
             ).scalar_one_or_none() or 1
             repo = JobRepository(session)
-            for job_type, priority in (("sync_mailbox", 1), ("sync_calendar", 1)):
+            # Ahead of reading emails (2), or a long first import would keep new mail out for hours
+            for job_type, priority in (("sync_mailbox", 3), ("sync_calendar", 3)):
                 await repo.enqueue(
                     job_type=job_type,
                     payload={"trigger": "scheduled"},

@@ -7,6 +7,7 @@ from app.db.session import get_db_session
 from app.models.jobs import Job
 from app.models.mailbox import EmailMessage, MailboxAccount
 from app.schemas.sync import JobStatusResponse, SyncTriggerResponse
+from app.services.ai_pause import end_pause
 from app.services.calendar_sync import CalendarSyncService
 from app.services.sync import MailboxSyncService
 
@@ -86,6 +87,18 @@ async def retry_failed_jobs(
         .values(status="queued", attempts=0, run_after=None, last_error=None, lease_token=None, leased_until=None)
     )
     res = await db.execute(stmt)
+    await end_pause(db)
     await db.commit()
     retried = res.rowcount or 0
     return {"message": f"Re-queued {retried} failed job(s).", "retried": retried}
+
+
+@router.post("/resume-ai")
+async def resume_ai(
+    session: dict = Depends(require_authenticated_owner),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """End the pause after a Gemini limit now, for example after changing the plan."""
+    await end_pause(db)
+    await db.commit()
+    return {"message": "Reading emails continues."}

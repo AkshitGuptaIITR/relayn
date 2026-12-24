@@ -166,7 +166,7 @@ flowchart TD
 ### Extraction Workflow:
 1. **Raw Persistence**: Emails are fetched from Gmail and saved to `email_messages` *before* AI extraction. An LLM outage will never lose messages or trigger re-imports.
 2. **Pydantic AI Extraction**: The email's plain text is analyzed by `PydanticAIExtractionProvider` against the strict `EmailExtractionResult` schema. If an invalid field is returned, Pydantic AI sends the error back to the model for automatic correction.
-3. **Retry Instead of Guessing**: If Gemini hits a quota limit (`429`) or is overloaded (`503`), the email stays queued and is retried with growing pauses. The Today page shows how many emails are waiting. Set `AI_FALLBACK_TO_RULES=true` to use the local rule-based extractor instead, which is faster but makes more mistakes.
+3. **Stays Within Your Gemini Limits**: Calls are paced with `GEMINI_REQUESTS_PER_MINUTE` (10 by default). When Gemini still reports a limit (`429`), all Gemini work pauses until the time Google asks for, or until the daily quota resets, and then continues by itself. Mail and calendar keep syncing, and the Today page shows when reading continues. If Gemini is overloaded (`503`), the email is retried with growing pauses. Set `AI_FALLBACK_TO_RULES=true` to use the local rule-based extractor instead, which makes more mistakes.
 4. **Monotonic Status Projection**: The pipeline enforces a unidirectional rank:
    $$\text{Lead} < \text{Applied} < \text{Screening} < \text{Assessment} < \text{Interviewing} < \text{Offer} / \text{Rejected}$$
    Historical emails arriving out of order will never demote an active offer or interview loop back to "Applied". One exception uses the email dates: a rejected application reopens when a **newer** email shows a screen, assessment, interview or offer.
@@ -369,7 +369,9 @@ uv run pytest tests/test_brief_api.py            # Daily brief and owner actions
 When using a private personal developer project in "Testing" mode, Google displays a standard warning on the consent screen. Simply click **"Advanced"** → **"Go to Relayn (unsafe)"** and proceed.
 
 ### Q: What happens if I hit the Gemini Free Tier limit?
-No email is lost. Emails that could not be read stay queued and are retried with pauses of up to an hour. If they still fail after 10 attempts, use **Retry failed** in Settings. Job alerts and newsletters are filed by rules and never use your quota.
+No email is lost. Reading pauses for all emails and continues by itself: after a minute limit within minutes, and after the daily limit when Google resets it at midnight Pacific time. The Today page shows the time, and **Try now** continues at once, for example after you change your plan. A limit never counts as a failed attempt. To hit the limit less often, set `GEMINI_REQUESTS_PER_MINUTE` in `.env` a little below the limit that Google AI Studio shows for your model. Job alerts and newsletters from known senders are filed by rules and never use your quota.
+
+Other errors are retried up to 10 times over about 6 hours. After that, use **Retry failed** in Settings.
 
 ### Q: I used an older version. How do I get the improved results for old emails?
 Emails that were already processed are not read again by themselves. To rebuild everything from Gmail, stop the worker and run `uv run python reset_and_sync.py --enqueue-only`, then start Relayn. This **deletes your current records, including notes and manual changes**, and reads each email with Gemini again.

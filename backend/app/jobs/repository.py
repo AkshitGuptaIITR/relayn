@@ -219,6 +219,22 @@ class JobRepository:
         await self.session.flush()
         return True
 
+    async def release_job(self, job_id: uuid.UUID, lease_token: str, reason: str) -> bool:
+        """Put a claimed job back without counting the attempt, because the problem was not the job's own."""
+        stmt = (
+            update(Job)
+            .where(Job.id == job_id, Job.lease_token == lease_token, Job.status == "running")
+            .values(
+                status="queued",
+                attempts=func.greatest(Job.attempts - 1, 0),
+                run_after=None,
+                last_error=reason,
+                lease_token=None,
+                leased_until=None,
+            )
+        )
+        return (await self.session.execute(stmt)).rowcount > 0
+
     async def cancel_generation(self, generation: int) -> int:
         """Cancels all queued or running jobs from an older mailbox generation (generation fencing)."""
         stmt = (

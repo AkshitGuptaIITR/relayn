@@ -12,9 +12,11 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.db.session import async_session_factory
+from app.integrations.llm.base import AIRateLimitedError
 from app.integrations.llm.fixtures import DeterministicFixtureProvider
 from app.integrations.mailbox.gmail import SWE_CAREER_GMAIL_QUERY
 from app.models.mailbox import EmailMessage, MailboxAccount
+from app.services.ai_pause import start_pause
 from app.services.pipeline import CareerPipelineService
 from app.services.sync import MailboxSyncService
 
@@ -145,6 +147,7 @@ async def run_sync_and_pipeline(
         unprocessed_ids = [row[0] for row in res.fetchall()]
 
     logger.info(f"📋 Found {len(unprocessed_ids)} emails to process.")
+    limit_reached = False
     career_found = 0
     noise_filtered = 0
 
@@ -161,14 +164,24 @@ async def run_sync_and_pipeline(
                 else:
                     noise_filtered += 1
                 break
+            except AIRateLimitedError as e:
+                async with async_session_factory() as session:
+                    until = await start_pause(session, e)
+                    await session.commit()
+                logger.warning("%s The worker can continue at %s.", e, until.astimezone().strftime("%d %b %H:%M"))
+                limit_reached = True
+                break
             except Exception as e:
                 err_str = str(e)
-                if attempt < retries - 1 and any(k in err_str.lower() for k in ["429", "503", "quota", "demand", "resource_exhausted"]):
-                    logger.warning(f"Spike or rate limit on email {email_id}; backing off for 4s (attempt {attempt + 1}/{retries})...")
+                if attempt < retries - 1 and any(k in err_str.lower() for k in ["503", "demand"]):
+                    logger.warning(f"Gemini is busy on email {email_id}; backing off for 4s (attempt {attempt + 1}/{retries})...")
                     await asyncio.sleep(4)
                 else:
                     logger.error(f"Failed to process email {email_id}: {e}")
                     break
+
+        if limit_reached:
+            break
 
         # Gentle throttle between API calls for stability
         if not synthetic:

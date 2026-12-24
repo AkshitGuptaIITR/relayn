@@ -159,13 +159,15 @@ async def write_with_ai(
         from pydantic_ai.models.google import GoogleModel
         from pydantic_ai.providers.google import GoogleProvider
 
+        from app.integrations.llm.rate_limits import PacedModel
+
         if settings.AI_PROVIDER != "gemini" or not settings.GEMINI_API_KEY:
             raise RuntimeError("Gemini is not configured")
         model = GoogleModel(
             settings.GEMINI_MODEL.removeprefix("google:"),
             provider=GoogleProvider(api_key=settings.GEMINI_API_KEY),
         )
-        agent = Agent(model, output_type=AIDraft, system_prompt=_AI_PROMPT, retries=1)
+        agent = Agent(PacedModel(model), output_type=AIDraft, system_prompt=_AI_PROMPT, retries=1)
 
     conversation = "\n\n".join(
         f"[{m.at.astimezone(tz):%d %b %Y}] {'OWNER' if m.direction == 'outbound' else m.counterpart}:\n"

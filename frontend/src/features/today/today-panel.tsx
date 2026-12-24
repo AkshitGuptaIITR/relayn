@@ -5,8 +5,8 @@ import { CalendarPlus, RefreshCw, Share2, Video } from 'lucide-react'
 import { useAuth } from '../../app/use-auth'
 import { apiClient } from '../../lib/api'
 import { cn } from '../../lib/cn'
-import { formatDate, formatNumber, formatTime, relativeDay, sanitizeExternalUrl } from '../../lib/format'
-import { queryKeys } from '../../lib/query-keys'
+import { formatDate, formatDateTime, formatNumber, formatTime, relativeDay, sanitizeExternalUrl } from '../../lib/format'
+import { queryKeys, refreshCareerData } from '../../lib/query-keys'
 import type { Brief, ScheduleItem, WeekStat } from '../../types/planner'
 import { Alert } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
@@ -84,6 +84,15 @@ export function TodayPanel() {
 
       <TimezoneHint current={timeZone} />
 
+      {freshness.ai_paused_until && (
+        <AiPauseNotice
+          until={freshness.ai_paused_until}
+          isDaily={freshness.ai_pause_is_daily}
+          waiting={freshness.waiting_emails}
+          timeZone={timeZone}
+        />
+      )}
+
       {freshness.warnings.length > 0 && (
         <Alert
           variant="warning"
@@ -152,6 +161,42 @@ export function TodayPanel() {
 
       {isSharing && <ShareDialog onClose={() => setIsSharing(false)} />}
     </div>
+  )
+}
+
+/** Shown while Gemini work waits after a limit. New mail and the calendar still sync. */
+function AiPauseNotice({
+  until,
+  isDaily,
+  waiting,
+  timeZone,
+}: {
+  until: string
+  isDaily: boolean
+  waiting: number
+  timeZone: string
+}) {
+  const queryClient = useQueryClient()
+  const resume = useMutation({
+    mutationFn: () => apiClient('/api/sync/resume-ai', { method: 'POST' }),
+    onSuccess: () => refreshCareerData(queryClient),
+  })
+  return (
+    <Alert
+      variant="info"
+      title={`Gemini's ${isDaily ? 'daily ' : ''}limit is reached, continuing at ${formatDateTime(until, timeZone)}`}
+      action={
+        <Button variant="secondary" size="sm" isLoading={resume.isPending} onClick={() => resume.mutate()}>
+          Try now
+        </Button>
+      }
+    >
+      {resume.isError
+        ? resume.error.message
+        : waiting > 0
+          ? `${formatNumber(waiting)} email${waiting === 1 ? ' is' : 's are'} waiting to be read. You don't need to do anything.`
+          : 'No emails are waiting.'}
+    </Alert>
   )
 }
 

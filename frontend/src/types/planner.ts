@@ -127,6 +127,8 @@ export interface Brief {
     waiting_emails: number
     failed_jobs: number
     warnings: string[]
+    ai_paused_until?: string | null
+    ai_pause_is_daily: boolean
   }
 }
 
