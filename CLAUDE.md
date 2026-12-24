@@ -62,6 +62,7 @@ pnpm build     # tsc -b && vite build; this is the type check
 ### Daily brief and follow-ups
 - `services/nudges.py`: `assess()` is a pure function from a `Situation` (messages, contacts, interviews) to a `Nudge`. All follow-up rules live there; no reminder is stored. Test rule changes in `tests/test_nudges.py`.
 - `services/brief.py`: computes the Today page on request. `BriefActionState` stores only the owner's decisions, by item key (`nudge:…`, `deadline:…`, `task:…`). A key must change when a new reminder is due.
+- LinkedIn delivers messages from people through one shared address. Use `is_person_sender` to ask whether a person wrote, and `is_machine_address` to ask whether an address may be stored as a contact or written to.
 - `services/drafts.py`: writes follow-ups from templates or with Gemini. Relayn never sends mail or creates Gmail drafts.
 - `services/calendar_sync.py`: needs the optional `calendar.events.readonly` scope. Stores career events only, and mirrors linked events as milestones.
 - `services/opportunity_actions.py`: manual edits (add, merge, log contact, outcomes). They are recorded as events with `provenance="manual"`.

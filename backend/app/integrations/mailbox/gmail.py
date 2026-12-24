@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.integrations.google_client import build_google_service
 from app.integrations.mailbox.gateway import IngestedMessage, SyncResult
 from app.services.html_text import html_to_text
-from app.services.senders import ASSESSMENT_DOMAINS, ATS_DOMAINS, split_addresses
+from app.services.senders import ASSESSMENT_DOMAINS, ATS_DOMAINS, LINKEDIN_PEOPLE, split_addresses
 
 logger = logging.getLogger("relayn.gmail_gateway")
 
@@ -49,11 +49,7 @@ _CAREER_SUBJECTS = (
 )
 
 # People reply on LinkedIn through these addresses; every other LinkedIn sender is an alert
-_LINKEDIN_PEOPLE = (
-    "hit-reply@linkedin.com",
-    "inmail-hit-reply@linkedin.com",
-    "jobs-noreply@linkedin.com",
-)
+_LINKEDIN_CAREER = (*LINKEDIN_PEOPLE, "jobs-noreply@linkedin.com")
 
 _SENT_KEYWORDS = (
     "resume",
@@ -78,7 +74,7 @@ _SENT_KEYWORDS = (
 # extra email to classify, and alerts are filed later without an AI call (see app/services/senders.py).
 SWE_CAREER_GMAIL_QUERY = (
     "("
-    f"from:({' OR '.join(ATS_DOMAINS + ASSESSMENT_DOMAINS + ('calendly.com', 'cal.com') + _LINKEDIN_PEOPLE)}) "
+    f"from:({' OR '.join(ATS_DOMAINS + ASSESSMENT_DOMAINS + ('calendly.com', 'cal.com') + _LINKEDIN_CAREER)}) "
     f"OR subject:({' OR '.join(_CAREER_SUBJECTS)}) "
     f"OR (in:sent ({' OR '.join(_SENT_KEYWORDS)}))"
     ") "

@@ -27,7 +27,7 @@ from app.core.clock import as_utc, next_weekday
 from app.models.career import Milestone, Opportunity, OpportunityContact, OpportunityEvent
 from app.models.mailbox import EmailMessage, MailboxAccount
 from app.services.matching import TERMINAL_STAGES
-from app.services.senders import address_of, is_bulk_mail, is_machine_address, name_of
+from app.services.senders import address_of, is_bulk_mail, is_machine_address, is_person_sender, name_of
 
 NudgeKind = Literal["reply", "thank_you", "follow_up", "last_follow_up"]
 NudgeState = Literal["now", "later", "needs_contact", "quiet"]
@@ -42,8 +42,11 @@ REPLY_WINDOW_DAYS = 30
 COLD_EXPIRY_DAYS = 21
 WARM_EXPIRY_DAYS = 45
 
-OUTBOUND_EVENTS = {"follow_up_sent", "contact_logged_out", "technical_assessment_submitted"}
-INBOUND_EVENTS = {"contact_logged_in"}
+# Events without an email, which the owner entered by hand
+OUTBOUND_EVENTS = {
+    "candidate_outreach_sent", "follow_up_sent", "contact_logged_out", "technical_assessment_submitted",
+}
+INBOUND_EVENTS = {"recruiter_outreach", "contact_logged_in"}
 _NO_REPLY_NEEDED = {
     "rejection_notice",
     "application_acknowledgment",
@@ -57,6 +60,8 @@ _ASKS_SOMETHING = re.compile(
     r"kindly|looking forward to (hearing|your)|share your|your availability|works? for you|are you (available|open|interested))",
     re.IGNORECASE,
 )
+_URL = re.compile(r"\b(?:https?://|www\.)\S+", re.IGNORECASE)
+_VIA_LINKEDIN = re.compile(r"\s+(via|on|through) LinkedIn$", re.IGNORECASE)
 _QUOTED = re.compile(
     r"(^>.*$|^On .{5,120}wrote:.*|^-{2,}\s*(Original|Forwarded) message.*|^From:\s.+)", re.IGNORECASE | re.MULTILINE
 )
@@ -77,7 +82,7 @@ class Message:
 @dataclass
 class ContactRef:
     name: str
-    email: str
+    email: str  # empty when the person can only be answered in the thread
     id: uuid.UUID | None = None
     is_excluded: bool = False
 
@@ -139,7 +144,9 @@ def without_quotes(text: str) -> str:
 def asks_something(message: Message) -> bool:
     if message.intent in _NO_REPLY_NEEDED:
         return False
-    return bool(_ASKS_SOMETHING.search(without_quotes(message.text)[:2000]))
+    # A link such as zoom.us/j/1?pwd=x contains a question mark, but asks nothing
+    text = _URL.sub(" ", without_quotes(message.text))
+    return bool(_ASKS_SOMETHING.search(text[:2000]))
 
 
 def format_day(day: datetime.date) -> str:
@@ -169,6 +176,11 @@ def _pick_contact(situation: Situation, messages: list[Message]) -> tuple[Contac
         if known:
             return known, False
         return ContactRef(name=name_of(raw) or address.split("@")[0].replace(".", " ").title(), email=address), False
+    if not skipped_excluded:
+        # LinkedIn hides the address, but the person can be answered in the thread
+        for message in reversed(messages):
+            if message.direction == "inbound" and message.is_person and name_of(message.counterpart):
+                return ContactRef(name=_VIA_LINKEDIN.sub("", name_of(message.counterpart)), email=""), False
     return None, skipped_excluded
 
 
@@ -371,7 +383,7 @@ async def load_situations(
             message = Message(
                 at=sent_at,
                 direction="outbound" if outbound else "inbound",
-                is_person=outbound or not (is_machine_address(sender) or is_bulk_mail(sender, subject)),
+                is_person=outbound or (is_person_sender(sender) and not is_bulk_mail(sender, subject)),
                 counterpart=(recipients[0] if recipients else "") if outbound else sender,
                 subject=subject,
                 text=body or "",

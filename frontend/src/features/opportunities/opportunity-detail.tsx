@@ -21,6 +21,7 @@ import { apiClient } from '../../lib/api'
 import { useSettings } from '../../lib/use-settings'
 import {
   buildGmailThreadUrl,
+  dayInZone,
   formatDate,
   formatDateTime,
   formatNumber,
@@ -494,9 +495,16 @@ export function OpportunityDetailView({ opportunityId }: Props) {
               ) : (
                 <div className="space-y-3">
                   {interviewRounds.map((round, index) => {
+                    const today = dayInZone(new Date(), timeZone)
                     const hasStarted = round.scheduled_at
                       ? new Date(round.scheduled_at) <= new Date()
+                      : round.scheduled_date
+                      ? round.scheduled_date <= today
                       : round.status === 'completed'
+                    // Without a time, the interview can still be ahead for the whole day
+                    const canJoin = round.scheduled_at || !round.scheduled_date
+                      ? !hasStarted
+                      : round.scheduled_date >= today
                     const catMeta = round.round_category
                       ? ROUND_CATEGORY_META[round.round_category]
                       : null
@@ -567,7 +575,7 @@ export function OpportunityDetailView({ opportunityId }: Props) {
                           </Button>
                         )}
 
-                        {safeMeetingUrl && !hasStarted && round.status === 'pending' && (
+                        {safeMeetingUrl && canJoin && round.status === 'pending' && (
                           <div>
                             <a
                               href={safeMeetingUrl}

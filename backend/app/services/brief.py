@@ -309,8 +309,16 @@ async def build_schedule(
     return items
 
 
+def _is_open(key: str, decisions: dict[str, BriefActionState], today: datetime.date) -> bool:
+    """False while the owner's decision about an item stands."""
+    decision = decisions.get(key)
+    if decision is None:
+        return True
+    return decision.status == "snoozed" and decision.snoozed_until is not None and decision.snoozed_until <= today
+
+
 def _nudge_actions(nudges: list[Nudge], account: str | None) -> list[ActionItem]:
-    """Today's share of follow-ups. A daily cap keeps a long list of cold emails from burying the rest."""
+    """Today's share of open follow-ups. A cap keeps a long list of cold emails from burying the rest."""
     ready = [n for n in nudges if n.state == "now"]
     chosen = [n for n in ready if not n.is_cold][:WARM_NUDGES_PER_DAY]
     chosen += [n for n in ready if n.is_cold][:COLD_NUDGES_PER_DAY]
@@ -597,9 +605,15 @@ async def build_brief(session: AsyncSession, now: datetime.datetime | None = Non
     state = (await session.execute(select(InstallationState).limit(1))).scalar_one_or_none()
     account = (await session.execute(select(MailboxAccount.email_address).limit(1))).scalar_one_or_none()
 
+    decisions = {s.key: s for s in (await session.execute(select(BriefActionState))).scalars().all()}
     nudges = await load_nudges(session, now, tz)
-    actions = _nudge_actions(nudges, account)
-    nudged = {a.opportunity_id for a in actions if a.opportunity_id}
+    # Decided items leave before the cap, so the next follow-ups move up. They still stand for their
+    # opportunity: a task that asks for the same reply must not bring them back.
+    decided = {
+        n.opportunity_id for n in nudges if n.state == "now" and not _is_open(nudge_key(n), decisions, today)
+    }
+    actions = _nudge_actions([n for n in nudges if n.opportunity_id not in decided], account)
+    nudged = {a.opportunity_id for a in actions if a.opportunity_id} | decided
     actions += await _milestone_actions(session, now, today, tz)
     task_actions, old_tasks = await _task_actions(session, today, nudged)
     actions += task_actions
@@ -640,15 +654,7 @@ async def build_brief(session: AsyncSession, now: datetime.datetime | None = Non
     if goal:
         actions.append(goal)
 
-    decisions = {s.key: s for s in (await session.execute(select(BriefActionState))).scalars().all()}
-
-    def is_open(action: ActionItem) -> bool:
-        decision = decisions.get(action.key)
-        if decision is None:
-            return True
-        return decision.status == "snoozed" and decision.snoozed_until is not None and decision.snoozed_until <= today
-
-    actions = [a for a in actions if is_open(a)]
+    actions = [a for a in actions if _is_open(a.key, decisions, today)]
     actions.sort(key=lambda a: (-a.priority, a.due_on or today, a.title.lower()))
 
     day_start, day_end = day_bounds(today, tz)

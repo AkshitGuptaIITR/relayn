@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.integrations.llm.base import AIRateLimitedError
+from app.integrations.llm.rate_limits import PacedModel, as_rate_limit
 from app.services.matching import is_generic_role
 from app.services.nudges import Message, Nudge, NudgeKind, without_quotes
 
@@ -32,6 +34,8 @@ class Draft:
     compose_url: str | None
     written_by: str  # template, ai
     notice: str | None = None
+    # Set when the AI version failed because of a limit, so the caller can pause other AI work
+    rate_limit: AIRateLimitedError | None = None
 
 
 def gmail_thread_url(thread_id: str | None, account: str | None) -> str | None:
@@ -159,8 +163,6 @@ async def write_with_ai(
         from pydantic_ai.models.google import GoogleModel
         from pydantic_ai.providers.google import GoogleProvider
 
-        from app.integrations.llm.rate_limits import PacedModel
-
         if settings.AI_PROVIDER != "gemini" or not settings.GEMINI_API_KEY:
             raise RuntimeError("Gemini is not configured")
         model = GoogleModel(
@@ -199,15 +201,16 @@ async def build_draft(
     agent=None,
 ) -> Draft:
     subject, body = write_template(nudge, owner_name, tz)
-    written_by, notice = "template", None
+    written_by, notice, rate_limit = "template", None, None
     if use_ai:
         try:
             body = await write_with_ai(nudge, messages, owner_name, tz, today, agent=agent)
             written_by = "ai"
         except Exception as e:
             logger.warning("AI draft failed: %s", e)
+            rate_limit = e if isinstance(e, AIRateLimitedError) else as_rate_limit(e)
             notice = "The AI version isn't available right now, so this is the standard draft."
-    to = nudge.contact.email if nudge.contact else None
+    to = (nudge.contact.email or None) if nudge.contact else None
     return Draft(
         kind=nudge.kind,
         to=to,
@@ -217,4 +220,5 @@ async def build_draft(
         compose_url=gmail_compose_url(to, subject, body, account),
         written_by=written_by,
         notice=notice,
+        rate_limit=rate_limit,
     )

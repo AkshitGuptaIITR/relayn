@@ -187,10 +187,8 @@ export function SettingsPage() {
     mutationFn: () => apiClient<SyncTriggerResponse>('/api/sync/trigger', { method: 'POST' }),
     onSuccess: (data) => {
       setBanner({ variant: 'success', message: data.message })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.syncStatus })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.opportunities })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.reviewProposals })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.analyticsFunnel })
+      void refreshCareerData(queryClient)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.settings })
     },
     onError: (err) => {
       setBanner({ variant: 'danger', message: err.message || 'Sync trigger failed.' })

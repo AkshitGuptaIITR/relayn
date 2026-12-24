@@ -30,6 +30,8 @@ interface FormDialogProps {
   description?: string
   submitLabel: string
   isPending: boolean
+  /** False while a required choice is missing, which keeps the submit button off. */
+  canSubmit?: boolean
   error: Error | null
   onSubmit: (data: Record<string, string>) => void
   onClose: () => void
@@ -41,6 +43,7 @@ function FormDialog({
   description,
   submitLabel,
   isPending,
+  canSubmit = true,
   error,
   onSubmit,
   onClose,
@@ -48,6 +51,7 @@ function FormDialog({
 }: FormDialogProps) {
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (!canSubmit) return
     const data: Record<string, string> = {}
     new FormData(e.currentTarget).forEach((value, key) => {
       data[key] = String(value).trim()
@@ -63,7 +67,7 @@ function FormDialog({
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>
-          <Button type="submit" isLoading={isPending} loadingText="Saving…">
+          <Button type="submit" disabled={!canSubmit} isLoading={isPending} loadingText="Saving…">
             {submitLabel}
           </Button>
         </div>
@@ -244,12 +248,14 @@ export function OutcomeDialog({
 }) {
   const save = useSave(`/api/career/milestones/${milestoneId}/outcome`, onClose)
   const choices: InterviewOutcome[] = ['good', 'mixed', 'poor', 'did_not_happen']
+  const [selected, setSelected] = useState<string | null>(outcome ?? null)
   return (
     <FormDialog
       title={title}
       description="Your notes help you prepare for the next round and spot weak topics."
       submitLabel="Save"
       isPending={save.isPending}
+      canSubmit={selected !== null}
       error={save.error}
       onClose={onClose}
       onSubmit={(d) => save.mutate(d)}
@@ -260,14 +266,14 @@ export function OutcomeDialog({
           {choices.map((value) => (
             <label
               key={value}
-              className="flex min-h-10 cursor-pointer items-center justify-center rounded-lg border border-border px-2 py-2 text-center text-sm text-ink transition-colors hover:bg-subtle has-checked:border-primary has-checked:bg-primary-tint has-checked:text-primary has-focus-visible:ring-2 has-focus-visible:ring-primary"
+              className="relative flex min-h-10 cursor-pointer items-center justify-center rounded-lg border border-border px-2 py-2 text-center text-sm text-ink transition-colors hover:bg-subtle has-checked:border-primary has-checked:bg-primary-tint has-checked:text-primary has-focus-visible:ring-2 has-focus-visible:ring-primary"
             >
               <input
                 type="radio"
                 name="outcome"
                 value={value}
-                required
-                defaultChecked={value === outcome}
+                checked={value === selected}
+                onChange={() => setSelected(value)}
                 className="sr-only"
               />
               {OUTCOME_META[value].label}
@@ -354,6 +360,7 @@ export function MergeDialog({
       description="Its emails, rounds, tasks and contacts move here, and the duplicate is deleted. This cannot be undone."
       submitLabel="Merge"
       isPending={save.isPending}
+      canSubmit={selected !== null}
       error={save.error}
       onClose={onClose}
       onSubmit={() => selected && save.mutate({ duplicate_id: selected })}
@@ -385,6 +392,7 @@ export function LinkEventDialog({
       description="Choose the opportunity. The event becomes one of its interview rounds."
       submitLabel="Link"
       isPending={save.isPending}
+      canSubmit={selected !== null}
       error={save.error}
       onClose={onClose}
       onSubmit={() => selected && save.mutate({ opportunity_id: selected })}

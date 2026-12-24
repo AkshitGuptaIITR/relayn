@@ -90,7 +90,7 @@ async def google_callback(
     access_token = token_data.get("access_token")
     refresh_token = token_data.get("refresh_token")
     # The owner can untick a permission on Google's screen, so record what was actually granted
-    granted_scopes = (token_data.get("scope") or GMAIL_READONLY_SCOPE).split()
+    granted_scopes = (token_data.get("scope") or "").split()
     if GMAIL_READONLY_SCOPE not in granted_scopes:
         return RedirectResponse(url=f"{settings.RELAYN_APP_URL}/settings?error=gmail_permission_missing")
 

@@ -4,7 +4,7 @@ import datetime
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import require_authenticated_owner
@@ -26,7 +26,7 @@ from app.schemas.planner import (
     RecapDTO,
     SnoozeRequest,
 )
-from app.services.ai_pause import get_pause
+from app.services.ai_pause import get_pause, start_pause
 from app.services.brief import REPLY_LIKE_TASK, build_brief, build_recap, nudge_title, render_markdown
 from app.services.calendar_sync import link_event
 from app.services.drafts import build_draft, gmail_thread_url
@@ -104,7 +104,7 @@ async def decide_action(payload: BriefActionRequest, db: AsyncSession = Depends(
     state = await db.get(BriefActionState, payload.key)
 
     if payload.action == "reopen":
-        await _undo(db, kind, reference)
+        await _undo(db, kind, reference, state)
         if state:
             await db.delete(state)
         await db.commit()
@@ -146,7 +146,7 @@ async def decide_action(payload: BriefActionRequest, db: AsyncSession = Depends(
     return {"status": "ok", "action": payload.action}
 
 
-async def _undo(db: AsyncSession, kind: str, reference: str) -> None:
+async def _undo(db: AsyncSession, kind: str, reference: str, state: BriefActionState | None) -> None:
     """Take back what marking an item as done changed."""
     if kind == "task":
         task = await _by_reference(db, FollowUpTask, reference)
@@ -164,6 +164,12 @@ async def _undo(db: AsyncSession, kind: str, reference: str) -> None:
         event = await _by_reference(db, OpportunityEvent, reference)
         if event and event.event_type == "follow_up_sent":
             await db.delete(event)
+        if state and state.closed_task_ids:
+            await db.execute(
+                update(FollowUpTask)
+                .where(FollowUpTask.id.in_(state.closed_task_ids), FollowUpTask.status == "completed")
+                .values(status="pending")
+            )
 
 
 async def _record_sent(db: AsyncSession, opportunity: Opportunity) -> None:
@@ -180,11 +186,15 @@ async def _record_sent(db: AsyncSession, opportunity: Opportunity) -> None:
             )
         )
     ).scalars().all()
-    for task in tasks:
-        if REPLY_LIKE_TASK.search(task.title):
-            task.status = "completed"
+    settled = [task for task in tasks if REPLY_LIKE_TASK.search(task.title)]
+    for task in settled:
+        task.status = "completed"
     await db.flush()
-    db.add(BriefActionState(key=f"sent:{event.id}", status="done", title=title))
+    db.add(
+        BriefActionState(
+            key=f"sent:{event.id}", status="done", title=title, closed_task_ids=[task.id for task in settled]
+        )
+    )
 
 
 async def _by_reference(db: AsyncSession, model, reference: str):
@@ -242,6 +252,10 @@ async def draft_follow_up(
         today=today,
         use_ai=payload.use_ai and pause is None,
     )
+    if draft.rate_limit:
+        # The worker must stop too, instead of finding the same limit with its next email
+        pause = (await start_pause(db, draft.rate_limit, now), draft.rate_limit.is_daily)
+        await db.commit()
     if pause:
         until = f"{pause[0].astimezone(tz):%d %b, %H:%M}"
         draft.notice = f"Gemini's limit is reached until {until}, so this is the standard draft."

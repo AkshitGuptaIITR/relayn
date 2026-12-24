@@ -90,13 +90,13 @@ export function DraftDialog({ target, onClose }: { target: DraftTarget; onClose:
       size="lg"
       onClose={onClose}
       description={
-        draft && !draft.to
-          ? undefined
-          : draft?.to && (
-              <>
-                To <span className="font-medium text-ink">{draft.to}</span>
-              </>
-            )
+        draft?.to ? (
+          <>
+            To <span className="font-medium text-ink">{draft.to}</span>
+          </>
+        ) : isReply ? (
+          'Reply in the Gmail conversation'
+        ) : undefined
       }
       footer={
         <>
@@ -149,7 +149,7 @@ export function DraftDialog({ target, onClose }: { target: DraftTarget; onClose:
         <Alert variant="danger">{error instanceof Error ? error.message : 'Could not write a draft.'}</Alert>
       ) : (
         <div className="space-y-4">
-          {draft && !draft.to && (
+          {draft && !draft.to && !isReply && (
             <Alert variant="warning">
               There is nobody to write to yet. Open the opportunity and add the right contact.
             </Alert>

@@ -68,7 +68,8 @@ def test_parse_google_event():
     assert parsed.starts_at == datetime.datetime(2026, 12, 28, 9, tzinfo=UTC)
     assert parsed.meeting_url.startswith("https://us02web.zoom.us/j/123")
     assert parsed.response_status == "accepted"
-    assert parse_google_event({"id": "e2", "status": "cancelled"}, UTC) is None
+    cancelled = parse_google_event({"id": "e2", "status": "cancelled"}, UTC)
+    assert (cancelled.status, cancelled.starts_at) == ("cancelled", None)
 
 
 @pytest.mark.asyncio

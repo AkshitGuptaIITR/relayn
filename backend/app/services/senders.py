@@ -117,6 +117,9 @@ BULK_SENDERS = (
     "noreply@medium.com",
 )
 
+# Messages that people write on LinkedIn arrive from these addresses
+LINKEDIN_PEOPLE = ("hit-reply@linkedin.com", "inmail-hit-reply@linkedin.com")
+
 BULK_LOCAL_PARTS = re.compile(
     r"^(newsletter|newsletters|marketing|digest|jobalerts?|job-alerts?|daily-report|promotions?)\b"
 )
@@ -168,6 +171,8 @@ def is_bulk_mail(sender: str, subject: str = "") -> bool:
     addr = address_of(sender)
     if not addr:
         return False
+    if addr in LINKEDIN_PEOPLE:
+        return False
     if addr in BULK_SENDERS:
         return True
     local, _, domain = addr.partition("@")
@@ -194,11 +199,14 @@ def is_machine_address(value: str) -> bool:
     return False
 
 
-def is_relay_address(value: str) -> bool:
-    """True for ATS relay addresses. A person may read the reply, but only inside the original thread."""
-    addr = address_of(value)
-    domain = domain_of(addr)
-    return in_domains(domain, ATS_DOMAINS) and not is_machine_address(addr)
+def is_person_sender(value: str) -> bool:
+    """
+    True when a person wrote the message.
+
+    LinkedIn delivers messages from people through one shared address. They count as written by a person,
+    but the address is no contact: every recruiter has the same one, and mail sent to it reaches nobody.
+    """
+    return address_of(value) in LINKEDIN_PEOPLE or not is_machine_address(value)
 
 
 def company_domain_from(value: str) -> str | None:

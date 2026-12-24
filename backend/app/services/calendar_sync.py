@@ -16,7 +16,7 @@ from app.integrations.calendar.google import CalendarGateway, GoogleCalendarGate
 from app.models.career import Company, Contact, Milestone, Opportunity, OpportunityContact, OpportunityEvent
 from app.models.mailbox import MailboxAccount
 from app.models.planner import CalendarEvent
-from app.services.matching import TERMINAL_STAGES, UNKNOWN_COMPANY, next_status
+from app.services.matching import TERMINAL_STAGES, UNKNOWN_COMPANY, next_status, role_words
 from app.services.milestones import MilestoneFacts, upsert_milestone
 from app.services.senders import address_of, company_domain_from
 from app.services.sync import describe_google_error
@@ -63,17 +63,31 @@ def infer_round(title: str, description: str = "") -> tuple[str | None, int | No
 async def match_event(
     session: AsyncSession, event: IngestedCalendarEvent, owner_address: str
 ) -> Opportunity | None:
-    """Match by a known contact, then by company domain, then by company name in the title."""
+    """
+    Match by a known contact, then by company domain, then by company name in the title.
+
+    When several applications fit, the role named in the event decides, then an open one, then the latest.
+    """
     addresses = {address_of(a) for a in [event.organizer or "", *event.attendees]} - {"", owner_address}
 
+    title_words, description_words = role_words(event.title), role_words(event.description[:1000])
+
+    def names_role(opportunity: Opportunity, words: set[str]) -> int:
+        """How many words of the role the event names, or 0 when one is missing. 'Senior AI' beats 'AI'."""
+        role = role_words(opportunity.role_title)
+        return len(role) if role and role <= words else 0
+
     def best(candidates: list[Opportunity]) -> Opportunity | None:
-        # Open opportunities first, then the most recently active one
-        ordered = sorted(
+        return max(
             candidates,
-            key=lambda o: (o.status not in TERMINAL_STAGES, as_utc(o.updated_at)),
-            reverse=True,
+            key=lambda o: (
+                names_role(o, title_words),
+                names_role(o, description_words),
+                o.status not in TERMINAL_STAGES,
+                as_utc(o.updated_at),
+            ),
+            default=None,
         )
-        return ordered[0] if ordered else None
 
     if addresses:
         linked = (
@@ -132,6 +146,12 @@ async def link_event(
         return
 
     now = datetime.datetime.now(datetime.timezone.utc)
+    for milestone in mirrored:
+        was_moved = milestone.scheduled_at is None or as_utc(milestone.scheduled_at) != as_utc(event.starts_at)
+        if milestone.outcome == "did_not_happen" and was_moved and as_utc(event.starts_at) > now:
+            milestone.outcome = None  # Booked again at a new time
+        if milestone.status == "cancelled" and milestone.outcome is None:
+            milestone.status = "pending"  # Accepted or restored after it was cancelled
     category, number = infer_round(event.title, event.description)
     milestone, created = await upsert_milestone(
         session,
@@ -234,6 +254,18 @@ class CalendarSyncService:
                 select(CalendarEvent).where(CalendarEvent.google_event_id == incoming.google_event_id)
             )
         ).scalar_one_or_none()
+        if incoming.status == "cancelled":
+            # Keep what is stored, because a deleted event no longer carries its title or times
+            if event is None:
+                return False
+            event.status = "cancelled"
+            event.generation = generation
+            await session.flush()
+            opportunity = await session.get(Opportunity, event.opportunity_id) if event.opportunity_id else None
+            if opportunity is not None:
+                await link_event(session, event, opportunity, owner_tz)
+            return True
+
         # An existing link is kept: the owner may have set it by hand
         opportunity = (
             await session.get(Opportunity, event.opportunity_id)
@@ -241,7 +273,7 @@ class CalendarSyncService:
             else await match_event(session, incoming, owner_address)
         )
         if event is None:
-            if incoming.status == "cancelled" or (opportunity is None and not is_career_title(incoming.title)):
+            if opportunity is None and not is_career_title(incoming.title):
                 return False
             event = CalendarEvent(mailbox_id=mailbox_id, google_event_id=incoming.google_event_id)
             session.add(event)

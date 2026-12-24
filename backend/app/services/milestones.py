@@ -4,7 +4,7 @@ import datetime
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.clock import as_utc
@@ -33,6 +33,23 @@ def _day(at: datetime.datetime | None, on: datetime.date | None, tz: datetime.tz
     return as_utc(at).astimezone(tz).date() if at else on
 
 
+def _is_same_time(existing: Milestone, facts: MilestoneFacts) -> bool:
+    return bool(
+        existing.scheduled_at
+        and facts.scheduled_at
+        and abs(as_utc(existing.scheduled_at) - as_utc(facts.scheduled_at)) <= SAME_TIME_TOLERANCE
+    )
+
+
+def _is_same_round(existing: Milestone, facts: MilestoneFacts) -> bool:
+    if existing.round_category != facts.round_category:
+        return False
+    if existing.round_number == facts.round_number:
+        return True
+    # Calendar titles often leave out the number that an email gave, or the other way round
+    return facts.round_category is not None and None in (existing.round_number, facts.round_number)
+
+
 def _describes_same(
     existing: Milestone, facts: MilestoneFacts, known_at: datetime.datetime, tz: datetime.tzinfo
 ) -> bool:
@@ -40,13 +57,12 @@ def _describes_same(
         return existing.calendar_event_id == facts.calendar_event_id
     if existing.milestone_type != facts.milestone_type:
         return False
-    if existing.scheduled_at and facts.scheduled_at:
-        if abs(as_utc(existing.scheduled_at) - as_utc(facts.scheduled_at)) <= SAME_TIME_TOLERANCE:
-            return True
+    if _is_same_time(existing, facts):
+        return True
     if existing.meeting_url and existing.meeting_url == facts.meeting_url:
         return True
 
-    same_round = existing.round_category == facts.round_category and existing.round_number == facts.round_number
+    same_round = _is_same_round(existing, facts)
     existing_day = _day(existing.scheduled_at, existing.scheduled_date, tz)
     new_day = _day(facts.scheduled_at, facts.scheduled_date, tz)
     if existing_day and new_day and existing_day == new_day:
@@ -72,15 +88,23 @@ async def upsert_milestone(
     owner_tz: datetime.tzinfo,
 ) -> tuple[Milestone, bool]:
     """Return the milestone for these facts and whether it was created."""
-    pending = (
-        await session.execute(
-            select(Milestone).where(
-                Milestone.opportunity_id == opportunity_id,
-                Milestone.status.in_(("pending", "completed")),
-            )
-        )
+    usable = Milestone.status.in_(("pending", "completed"))
+    if facts.calendar_event_id:
+        # The round of this event is reused even when it was cancelled, so it never exists twice
+        usable = or_(usable, Milestone.calendar_event_id == facts.calendar_event_id)
+    candidates = (
+        await session.execute(select(Milestone).where(Milestone.opportunity_id == opportunity_id, usable))
     ).scalars().all()
-    existing = next((m for m in pending if _describes_same(m, facts, known_at, owner_tz)), None)
+    existing = max(
+        (m for m in candidates if _describes_same(m, facts, known_at, owner_tz)),
+        # Several rounds can fit, so the strongest evidence decides
+        key=lambda m: (
+            facts.calendar_event_id is not None and m.calendar_event_id == facts.calendar_event_id,
+            _is_same_time(m, facts),
+            m.round_number == facts.round_number,
+        ),
+        default=None,
+    )
 
     if existing is None:
         milestone = Milestone(

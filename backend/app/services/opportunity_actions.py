@@ -89,6 +89,7 @@ async def create_opportunity(
     if payload.contact_email:
         await add_contact(session, opportunity, payload.contact_name or "", payload.contact_email)
 
+    started_at = moment_for(payload.happened_on, tz)
     event_type = {
         "cold_email": "candidate_outreach_sent",
         "recruiter": "recruiter_outreach",
@@ -98,8 +99,12 @@ async def create_opportunity(
         opportunity.id,
         event_type,
         f"Added by hand: {opportunity.role_title} at {company.name}",
-        moment_for(payload.happened_on, tz),
+        started_at,
     )
+    if event_type == "application_submitted" and payload.contact_email and payload.source in ("linkedin", "referral"):
+        # It started by talking to this person, so a follow-up is due like after any other message
+        who = (payload.contact_name or "").strip() or payload.contact_email.strip()
+        add_event(session, opportunity.id, "contact_logged_out", f"You wrote to {who}", started_at)
     await session.flush()
     return opportunity
 

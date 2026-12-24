@@ -53,3 +53,7 @@ class BriefActionState(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(16), nullable=False)  # done, dismissed, snoozed
     snoozed_until: Mapped[datetime.date | None] = mapped_column(Date, nullable=True)
     title: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Tasks that this decision completed, so taking it back can reopen exactly those
+    closed_task_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID(as_uuid=True)), default=list, server_default="{}", nullable=False
+    )

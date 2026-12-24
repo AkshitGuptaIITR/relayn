@@ -21,8 +21,9 @@ _MEETING_URL = re.compile(
 class IngestedCalendarEvent:
     google_event_id: str
     title: str
-    starts_at: datetime.datetime
-    ends_at: datetime.datetime
+    # Only a cancelled event can lack its times
+    starts_at: datetime.datetime | None
+    ends_at: datetime.datetime | None
     description: str = ""
     is_all_day: bool = False
     status: str = "confirmed"
@@ -57,9 +58,14 @@ def _parse_moment(value: dict[str, Any], default_tz: datetime.tzinfo) -> tuple[d
 
 
 def parse_google_event(raw: dict[str, Any], default_tz: datetime.tzinfo) -> IngestedCalendarEvent | None:
-    """Convert a Google event. Returns None for entries without a time, such as bare cancellations."""
-    if not raw.get("id") or not raw.get("start") or not raw.get("end"):
+    """Convert a Google event. Returns None for entries that cannot be placed in time."""
+    if not raw.get("id"):
         return None
+    if not raw.get("start") or not raw.get("end"):
+        if raw.get("status") != "cancelled":
+            return None
+        # A deleted event comes back with little more than its id
+        return IngestedCalendarEvent(raw["id"], raw.get("summary") or "", None, None, status="cancelled")
     starts_at, is_all_day = _parse_moment(raw["start"], default_tz)
     ends_at, _ = _parse_moment(raw["end"], default_tz)
     attendees = raw.get("attendees") or []
