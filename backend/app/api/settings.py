@@ -4,6 +4,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import require_authenticated_owner
+from app.auth.google_oauth import CALENDAR_READONLY_SCOPE
 from app.core.config import settings
 from app.db.session import get_db_session
 from app.jobs.repository import JobRepository
@@ -19,6 +20,7 @@ from app.models.career import (
     ReviewProposal,
 )
 from app.models.mailbox import EmailMessage, MailboxAccount
+from app.models.planner import BriefActionState, CalendarEvent
 from app.schemas.settings import (
     LifecycleActionResponse,
     SettingsResponse,
@@ -47,6 +49,14 @@ def _build_settings_response(
         ai_model=ai_model,
         ai_framework="pydantic-ai",
         has_gemini_api_key=has_gemini_key,
+        has_calendar_access=bool(
+            mailbox and mailbox.encrypted_credentials and CALENDAR_READONLY_SCOPE in (mailbox.scopes or [])
+        ),
+        calendar_synced_at=mailbox.calendar_synced_at if mailbox else None,
+        calendar_error=mailbox.calendar_error if mailbox else None,
+        owner_name=state.owner_name if state else None,
+        weekly_outreach_goal=state.weekly_outreach_goal if state else None,
+        weekly_application_goal=state.weekly_application_goal if state else None,
     )
 
 
@@ -92,6 +102,14 @@ async def update_settings(
     if payload.is_demo_mode is not None:
         state.is_demo_mode = payload.is_demo_mode
 
+    # These can also be cleared, so an explicit null differs from a missing field
+    if "owner_name" in payload.model_fields_set:
+        state.owner_name = (payload.owner_name or "").strip() or None
+    if "weekly_outreach_goal" in payload.model_fields_set:
+        state.weekly_outreach_goal = payload.weekly_outreach_goal or None
+    if "weekly_application_goal" in payload.model_fields_set:
+        state.weekly_application_goal = payload.weekly_application_goal or None
+
     await db.commit()
     await db.refresh(state)
 
@@ -118,6 +136,8 @@ async def disconnect_mailbox(
         mailbox.encrypted_credentials = None
         mailbox.sync_status = "disconnected"
         mailbox.sync_error = None
+        mailbox.scopes = []
+        mailbox.calendar_error = None
         await db.commit()
 
     return LifecycleActionResponse(
@@ -147,6 +167,7 @@ async def purge_all_data(
         new_gen = mailbox.generation
         mailbox.last_history_id = None
         mailbox.last_synced_at = None
+        mailbox.calendar_synced_at = None
         mailbox.sync_status = "idle"
         mailbox.sync_error = None
 
@@ -154,6 +175,8 @@ async def purge_all_data(
     await repo.cancel_generation(new_gen)
 
     # 2. Delete all domain records cleanly
+    await db.execute(delete(BriefActionState))
+    await db.execute(delete(CalendarEvent))
     await db.execute(delete(ReviewProposal))
     await db.execute(delete(FollowUpTask))
     await db.execute(delete(Milestone))
