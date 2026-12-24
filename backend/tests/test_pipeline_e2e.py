@@ -1,5 +1,6 @@
 import datetime
 import pytest
+from app.services.nudges import load_nudges
 from sqlalchemy import func, select
 from app.db.session import async_session_factory
 from app.integrations.mailbox.synthetic import SyntheticMailboxGateway
@@ -194,8 +195,14 @@ async def test_outbound_outreach_and_reply_pipeline():
         assert {e.event_type for e in events} == {"candidate_outreach_sent", "candidate_reply_sent"}
 
         follow_ups = (await session.execute(select(FollowUpTask).where(FollowUpTask.opportunity_id == opps[0].id))).scalars().all()
-        assert len(follow_ups) == 1
-        assert follow_ups[0].due_date == datetime.date(2026, 11, 25)
+        # The follow-up engine works out reminders for outreach, so no task is stored
+        assert follow_ups == []
 
         reviews = (await session.execute(select(ReviewProposal))).scalars().all()
         assert len(reviews) == 0
+
+    async with async_session_factory() as session:
+        now = datetime.datetime(2026, 11, 23, 10, 0, tzinfo=datetime.timezone.utc)
+        nudge = (await load_nudges(session, now, datetime.timezone.utc))[0]
+        assert nudge.state == "later"
+        assert nudge.contact.email == "maya.lin@vercel.com"

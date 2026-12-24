@@ -16,6 +16,11 @@ class InstallationState(Base, TimestampMixin):
     is_demo_mode: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     timezone: Mapped[str] = mapped_column(String(64), default="UTC", nullable=False)
     owner_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Name used to sign follow-up drafts
+    owner_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Optional weekly targets shown on the Today page
+    weekly_outreach_goal: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    weekly_application_goal: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class AuthAttempt(Base):

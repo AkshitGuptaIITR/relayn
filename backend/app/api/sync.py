@@ -22,7 +22,7 @@ async def trigger_sync(
     try:
         new_count = await sync_service.sync_mailbox(
             trigger="manual_trigger",
-            drain_on_resync=True,
+            drain_all=True,
         )
         return SyncTriggerResponse(
             message=f"Mailbox sync completed successfully. Ingested {new_count} new messages.",
@@ -77,7 +77,7 @@ async def retry_failed_jobs(
     stmt = (
         update(Job)
         .where(Job.status == "failed")
-        .values(status="queued", attempts=0, last_error=None, lease_token=None, leased_until=None)
+        .values(status="queued", attempts=0, run_after=None, last_error=None, lease_token=None, leased_until=None)
     )
     res = await db.execute(stmt)
     await db.commit()

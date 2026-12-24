@@ -1,5 +1,10 @@
+import datetime
 from typing import Protocol
 from app.schemas.extraction import EmailExtractionResult
+
+
+class ExtractionUnavailableError(RuntimeError):
+    """The AI provider cannot answer right now. The email stays unprocessed and is retried later."""
 
 
 class LLMProvider(Protocol):
@@ -12,5 +17,6 @@ class LLMProvider(Protocol):
         subject: str,
         body_plain: str,
         direction: str = "inbound",
+        sent_at: datetime.datetime | None = None,
     ) -> EmailExtractionResult:
         ...

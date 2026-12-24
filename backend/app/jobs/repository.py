@@ -6,6 +6,14 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.jobs import Job
 
+# Wait before each retry. A quota or network problem needs minutes, not an immediate second attempt.
+RETRY_DELAYS_SECONDS = (30, 120, 600, 1800, 3600)
+
+
+def retry_delay(attempts: int) -> datetime.timedelta:
+    index = min(max(attempts, 1), len(RETRY_DELAYS_SECONDS)) - 1
+    return datetime.timedelta(seconds=RETRY_DELAYS_SECONDS[index])
+
 
 class JobRepository:
     """
@@ -26,25 +34,32 @@ class JobRepository:
         priority: int = 0,
         generation: int = 1,
         max_attempts: int = 3,
+        recurring: bool = False,
     ) -> Job:
         """
         Enqueues a job. If unique_key is provided and already exists:
         - If existing job is running/queued/completed, returns the existing job (idempotent).
         - If failed/cancelled, resets it to queued.
+
+        A recurring job reuses one row for every run: it is queued again once the previous run has
+        completed, and also when a crashed run left it "running" with an expired lease.
         """
         if unique_key:
             stmt = select(Job).where(Job.unique_key == unique_key)
             result = await self.session.execute(stmt)
             existing = result.scalar_one_or_none()
             if existing:
-                if existing.status in ("queued", "running", "completed"):
+                if not self._can_requeue(existing, recurring):
                     return existing
-                # Reset failed or cancelled job for retry
+                # Reset the finished, failed or cancelled job for another run
                 existing.status = "queued"
                 existing.payload = payload
                 existing.priority = priority
                 existing.generation = generation
                 existing.attempts = 0
+                existing.max_attempts = max_attempts
+                existing.run_after = None
+                existing.completed_at = None
                 existing.last_error = None
                 existing.lease_token = None
                 existing.leased_until = None
@@ -64,6 +79,17 @@ class JobRepository:
         self.session.add(job)
         await self.session.flush()
         return job
+
+    @staticmethod
+    def _can_requeue(job: Job, recurring: bool) -> bool:
+        if job.status in ("failed", "cancelled"):
+            return True
+        if not recurring:
+            return False
+        if job.status == "completed":
+            return True
+        now = datetime.datetime.now(datetime.timezone.utc)
+        return job.status == "running" and (job.leased_until is None or job.leased_until < now)
 
     async def claim_next_job(
         self,
@@ -85,6 +111,7 @@ class JobRepository:
                 (Job.status == "running") & (Job.leased_until < now),
             ),
             Job.attempts < Job.max_attempts,
+            or_(Job.run_after.is_(None), Job.run_after <= now),
         ]
 
         if job_types:
@@ -169,7 +196,7 @@ class JobRepository:
     ) -> bool:
         """
         Marks job failure.
-        If retryable and attempts < max_attempts, resets to 'queued' for backoff retry.
+        If retryable and attempts < max_attempts, resets to 'queued' and delays the next claim.
         Otherwise marks as 'failed'.
         """
         stmt = select(Job).where(Job.id == job_id, Job.lease_token == lease_token)
@@ -185,6 +212,7 @@ class JobRepository:
 
         if retryable and job.attempts < job.max_attempts:
             job.status = "queued"
+            job.run_after = datetime.datetime.now(datetime.timezone.utc) + retry_delay(job.attempts)
         else:
             job.status = "failed"
 

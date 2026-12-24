@@ -1,8 +1,10 @@
 import datetime
 import logging
+import re
 import uuid
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.clock import as_utc, resolve_owner_timezone
 from app.db.session import async_session_factory
 from app.integrations.llm.base import LLMProvider
 from app.integrations.llm.factory import get_llm_provider
@@ -10,28 +12,47 @@ from app.models.career import (
     Company,
     Contact,
     FollowUpTask,
-    Milestone,
     Opportunity,
     OpportunityContact,
     OpportunityEvent,
     ReviewProposal,
 )
-from app.models.mailbox import EmailMessage
+from app.models.mailbox import EmailMessage, MailboxAccount
 from app.schemas.extraction import EmailExtractionResult
+from app.services.matching import (
+    TERMINAL_STAGES,
+    UNKNOWN_COMPANY,
+    find_company,
+    is_generic_role,
+    next_status,
+    roles_compatible,
+)
+from app.services.milestones import MilestoneFacts, upsert_milestone
+from app.services.senders import (
+    address_of,
+    company_domain_from,
+    company_name_from_domain,
+    is_bulk_mail,
+    is_machine_address,
+)
+from app.services.sources import infer_source
 
 logger = logging.getLogger("relayn.pipeline")
 
-# Stage ranking to prevent older emails from reverting newer statuses
-STAGE_RANK = {
-    "lead": 1,
-    "applied": 2,
-    "screening": 3,
-    "assessment": 4,
-    "interviewing": 5,
-    "offer": 6,
-    "rejected": 7,
-    "withdrawn": 7,
+# Events that show a process is alive, used to judge whether a rejection is older than the latest progress
+ACTIVE_EVENT_TYPES = {
+    "screening_invitation",
+    "screening_scheduled",
+    "technical_assessment_assigned",
+    "technical_assessment_submitted",
+    "interview_scheduled",
+    "interview_completed",
+    "offer_received",
 }
+CLOSING_EVENT_TYPES = {"rejection_received", "offer_declined", "manual_update", "review_resolved"}
+
+# Tasks that are finished as soon as the owner writes back
+_REPLY_TASK = re.compile(r"\b(reply|respond|follow[ -]?up|availability|confirm|share|send|answer)\b", re.IGNORECASE)
 
 
 class CareerPipelineService:
@@ -60,6 +81,20 @@ class CareerPipelineService:
             body = email.body_plain
             sent_at = email.sent_at
             direction = email.direction
+            owner_tz = await resolve_owner_timezone(session)
+            owner_address = address_of(
+                (await session.execute(select(MailboxAccount.email_address).limit(1))).scalar_one_or_none() or ""
+            )
+
+            if direction == "inbound" and is_bulk_mail(sender, subject):
+                # Job alerts and newsletters are filed by rule, which saves an AI call for each one
+                email.is_processed = True
+                email.is_relevant = False
+                email.primary_category = "career_automated"
+                email.lifecycle_intent = "job_digest"
+                email.classification_confidence = 1.0
+                await session.commit()
+                return True
 
         # 1. Run structured extraction
         extracted: EmailExtractionResult = await self.llm.extract_email(
@@ -68,6 +103,7 @@ class CareerPipelineService:
             subject=subject,
             body_plain=body,
             direction=direction,
+            sent_at=as_utc(sent_at).astimezone(owner_tz),
         )
 
         async with async_session_factory() as session:
@@ -94,31 +130,43 @@ class CareerPipelineService:
                 return True
 
             # 2. Match or create Company
-            company_name = extracted.company_name or "Unknown Company"
-            comp_stmt = select(Company).where(Company.name.ilike(company_name))
-            comp_res = await session.execute(comp_stmt)
-            company = comp_res.scalar_one_or_none()
+            counterpart = sender if direction == "inbound" else (recipients[0] if recipients else "")
+            company_domain = company_domain_from(f"x@{extracted.company_domain}") if extracted.company_domain else None
+            company_domain = company_domain or company_domain_from(counterpart)
+            company_name = (extracted.company_name or "").strip()
+            if not company_name or company_name == UNKNOWN_COMPANY:
+                company_name = company_name_from_domain(company_domain) if company_domain else UNKNOWN_COMPANY
+            company = await find_company(session, company_name, company_domain)
+            is_known_company = company_name != UNKNOWN_COMPANY
 
             if not company:
-                company = Company(
-                    name=company_name,
-                    domain=extracted.company_domain,
-                )
+                company = (
+                    await session.execute(select(Company).where(func.lower(Company.name) == company_name.lower()))
+                ).scalar_one_or_none()
+            if not company:
+                company = Company(name=company_name, domain=company_domain)
                 session.add(company)
                 await session.flush()
+            elif company_domain and not company.domain and is_known_company:
+                company.domain = company_domain
 
-            # 3. Match or create Recruiter Contacts
-            created_contacts = []
+            # 3. Match or create contacts, leaving out the owner and addresses nobody reads
+            created_contacts: list[Contact] = []
             for c_data in extracted.contacts:
-                contact_stmt = select(Contact).where(Contact.email.ilike(c_data.email))
-                contact_res = await session.execute(contact_stmt)
-                contact = contact_res.scalar_one_or_none()
+                contact_address = address_of(c_data.email)
+                if not contact_address or contact_address == owner_address or is_machine_address(contact_address):
+                    continue
+                if any(c.email == contact_address for c in created_contacts):
+                    continue
+                contact = (
+                    await session.execute(select(Contact).where(func.lower(Contact.email) == contact_address))
+                ).scalar_one_or_none()
 
                 if not contact:
                     contact = Contact(
                         company_id=company.id,
                         name=c_data.name,
-                        email=c_data.email,
+                        email=contact_address,
                         role=c_data.role,
                         linkedin_url=c_data.linkedin_url,
                     )
@@ -155,39 +203,42 @@ class CareerPipelineService:
                 contact_opp_res = await session.execute(contact_opp_stmt)
                 opportunity = contact_opp_res.scalar_one_or_none()
 
-            # Step C: Match by Company with exactly ONE active (non-terminal) opportunity
-            if not opportunity:
-                active_stmt = (
-                    select(Opportunity)
-                    .where(Opportunity.company_id == company.id)
-                    .where(Opportunity.status.notin_(["rejected", "withdrawn"]))
-                )
-                active_res = await session.execute(active_stmt)
-                active_opps = active_res.scalars().all()
-                if len(active_opps) == 1:
+            # Steps C to E: match by company and role. A different, specific role at the same company is a
+            # separate application, and unknown companies are never matched to each other.
+            starts_application = extracted.event_type == "application_submitted"
+            if not opportunity and is_known_company:
+                company_opps = (
+                    await session.execute(
+                        select(Opportunity)
+                        .where(Opportunity.company_id == company.id)
+                        .order_by(Opportunity.updated_at.desc())
+                    )
+                ).scalars().all()
+                active_opps = [o for o in company_opps if o.status not in TERMINAL_STAGES]
+                closed_opps = [o for o in company_opps if o.status in TERMINAL_STAGES]
+
+                # Step C: the only active opportunity, when the roles do not contradict each other
+                if len(active_opps) == 1 and roles_compatible(active_opps[0].role_title, extracted.role_title):
                     opportunity = active_opps[0]
-
-            # Step D: Match by Role Title (exact or substring/fuzzy) if multiple or no active
-            if not opportunity and extracted.role_title:
-                role_stmt = (
-                    select(Opportunity)
-                    .where(Opportunity.company_id == company.id)
-                    .where(Opportunity.role_title.ilike(f"%{extracted.role_title}%"))
-                    .order_by(Opportunity.updated_at.desc())
-                    .limit(1)
-                )
-                role_res = await session.execute(role_stmt)
-                opportunity = role_res.scalar_one_or_none()
-
-            # Step E: Keyword overlap matching between role titles
-            if not opportunity and extracted.role_title:
-                all_opps_stmt = select(Opportunity).where(Opportunity.company_id == company.id)
-                all_opps = (await session.execute(all_opps_stmt)).scalars().all()
-                stopwords = {"engineer", "engineering", "at", "for", "the", "-", "role", "position"}
-                extracted_words = {w for w in extracted.role_title.lower().split() if w not in stopwords}
-                for candidate in all_opps:
-                    cand_words = {w for w in candidate.role_title.lower().split() if w not in stopwords}
-                    if extracted_words and cand_words and (extracted_words.issubset(cand_words) or cand_words.issubset(extracted_words)):
+                # Step D: a specific role title that matches an active opportunity
+                if not opportunity and not is_generic_role(extracted.role_title):
+                    opportunity = next(
+                        (
+                            o
+                            for o in active_opps
+                            if not is_generic_role(o.role_title)
+                            and roles_compatible(o.role_title, extracted.role_title)
+                        ),
+                        None,
+                    )
+                # Step E: a closed opportunity, unless this email starts a new application after it closed
+                if not opportunity and not active_opps:
+                    for candidate in closed_opps:
+                        if not roles_compatible(candidate.role_title, extracted.role_title):
+                            continue
+                        closed_at = await self._latest_event_at(session, candidate.id, CLOSING_EVENT_TYPES)
+                        if starts_application and closed_at and as_utc(sent_at) > closed_at:
+                            continue
                         opportunity = candidate
                         break
 
@@ -207,6 +258,7 @@ class CareerPipelineService:
                     opportunity_type=extracted.opportunity_type,
                     status=extracted.current_stage or "applied",
                     provenance="inferred",
+                    source=infer_source(sender, subject, body, direction, extracted.event_type),
                     salary_text=extracted.salary_text,
                     location=extracted.location,
                 )
@@ -216,19 +268,23 @@ class CareerPipelineService:
             else:
                 # If existing opportunity had a generic title and the new email has a specific role, upgrade it
                 if (
-                    opportunity.role_title in ["Software Engineer", "Systems Engineer", "Unknown Role"]
+                    is_generic_role(opportunity.role_title)
                     and extracted.role_title
-                    and extracted.role_title not in ["Software Engineer", "Systems Engineer"]
+                    and not is_generic_role(extracted.role_title)
                 ):
                     opportunity.role_title = extracted.role_title
 
-                # Monotonic status progression
-                if extracted.current_stage:
-                    curr_rank = STAGE_RANK.get(opportunity.status, 0)
-                    new_rank = STAGE_RANK.get(extracted.current_stage, 0)
-                    if new_rank >= curr_rank:
-                        opportunity.status = extracted.current_stage
-                        opportunity.record_version += 1
+                # Date-aware forward-only status progression (see matching.next_status)
+                new_status = next_status(
+                    opportunity.status,
+                    extracted.current_stage,
+                    email_at=as_utc(sent_at),
+                    closed_at=await self._latest_event_at(session, opportunity.id, CLOSING_EVENT_TYPES),
+                    last_active_at=await self._latest_event_at(session, opportunity.id, ACTIVE_EVENT_TYPES),
+                )
+                if new_status != opportunity.status:
+                    opportunity.status = new_status
+                    opportunity.record_version += 1
 
                 if extracted.salary_text and not opportunity.salary_text:
                     opportunity.salary_text = extracted.salary_text
@@ -259,51 +315,27 @@ class CareerPipelineService:
             )
             session.add(event)
 
-            # 6. Create Milestones & SWE Interview Rounds
+            # 6. Create or update milestones, so a reminder or reschedule never adds a duplicate round
             for m_data in extracted.milestones:
-                milestone = Milestone(
-                    opportunity_id=opportunity.id,
-                    title=m_data.title,
-                    milestone_type=m_data.milestone_type,
-                    round_category=m_data.round_category,
-                    round_number=m_data.round_number,
-                    meeting_url=m_data.meeting_url,
-                    prep_notes=m_data.prep_notes,
-                    scheduled_at=m_data.scheduled_at,
-                    scheduled_date=m_data.scheduled_date,
-                    is_time_uncertain=m_data.is_time_uncertain,
-                    status="pending",
+                await upsert_milestone(
+                    session,
+                    opportunity.id,
+                    MilestoneFacts(**m_data.model_dump()),
+                    known_at=as_utc(sent_at),
+                    owner_tz=owner_tz,
                 )
-                session.add(milestone)
 
-            # 7. Create Follow-up Tasks
-            for f_data in extracted.follow_ups:
-                follow_up = FollowUpTask(
-                    opportunity_id=opportunity.id,
-                    title=f_data.title,
-                    description=f_data.description,
-                    due_date=f_data.due_date,
-                    status="pending",
-                )
-                session.add(follow_up)
-
-            if extracted.lifecycle_intent == "candidate_outreach" and not extracted.follow_ups:
-                session.add(
-                    FollowUpTask(
-                        opportunity_id=opportunity.id,
-                        title=f"Follow up on outreach to {company.name}",
-                        description=f"Check for a reply to your outreach regarding {opportunity.role_title}.",
-                        due_date=sent_at.date() + datetime.timedelta(days=5),
-                        status="pending",
-                    )
-                )
+            # 7. Keep the task list in step with what happened. Reminders to chase a silent company are not
+            # stored here: app/services/nudges.py works them out from the conversation itself.
+            await self._update_tasks(session, opportunity, extracted, direction, as_utc(sent_at))
 
             # 8. Human Review Proposal (if flagged or low confidence or missing role)
             is_routine_reply = extracted.lifecycle_intent == "candidate_reply"
             should_review = (
                 extracted.requires_human_review
                 or extracted.confidence < 0.80
-                or (extracted.role_title is None and not is_routine_reply)
+                or (extracted.role_title is None and is_new_opportunity and not is_routine_reply)
+                or not is_known_company
             )
             if should_review:
                 proposal_type = (
@@ -329,3 +361,61 @@ class CareerPipelineService:
             await session.commit()
             logger.info("Successfully processed email %s into opportunity %s", email.id, opportunity.id)
             return True
+
+
+    @staticmethod
+    async def _latest_event_at(
+        session: AsyncSession, opportunity_id: uuid.UUID, event_types: set[str]
+    ) -> datetime.datetime | None:
+        value = (
+            await session.execute(
+                select(func.max(OpportunityEvent.occurred_at)).where(
+                    OpportunityEvent.opportunity_id == opportunity_id,
+                    OpportunityEvent.event_type.in_(event_types),
+                )
+            )
+        ).scalar_one_or_none()
+        return as_utc(value) if value else None
+
+    @staticmethod
+    async def _update_tasks(
+        session: AsyncSession,
+        opportunity: Opportunity,
+        extracted: EmailExtractionResult,
+        direction: str,
+        sent_at: datetime.datetime,
+    ) -> None:
+        """Close tasks that the email settles, then add new ones without repeating an open task."""
+        pending = (
+            await session.execute(
+                select(FollowUpTask).where(
+                    FollowUpTask.opportunity_id == opportunity.id,
+                    FollowUpTask.status == "pending",
+                )
+            )
+        ).scalars().all()
+
+        if opportunity.status in TERMINAL_STAGES:
+            for task in pending:
+                task.status = "dismissed"
+            return
+
+        if direction == "outbound":
+            for task in pending:
+                if _REPLY_TASK.search(task.title) and task.due_date >= sent_at.date() - datetime.timedelta(days=30):
+                    task.status = "completed"
+
+        open_titles = {task.title.strip().lower() for task in pending if task.status == "pending"}
+        for item in extracted.follow_ups:
+            if item.title.strip().lower() in open_titles:
+                continue
+            open_titles.add(item.title.strip().lower())
+            session.add(
+                FollowUpTask(
+                    opportunity_id=opportunity.id,
+                    title=item.title[:255],
+                    description=item.description,
+                    due_date=item.due_date,
+                    status="pending",
+                )
+            )

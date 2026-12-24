@@ -2,6 +2,7 @@ import os
 import types
 
 import pytest
+from app.integrations.llm.base import ExtractionUnavailableError
 
 from app.integrations.llm.pydantic_ai_provider import PydanticAIExtractionProvider
 from app.schemas.extraction import EmailExtractionResult
@@ -73,7 +74,7 @@ async def test_provider_falls_back_without_api_key(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_provider_falls_back_on_503_unavailable(monkeypatch):
+async def test_provider_reports_503_so_the_job_is_retried(monkeypatch):
     provider = PydanticAIExtractionProvider(api_key="test-api-key")
 
     async def fake_failing_run(prompt: str):
@@ -85,17 +86,21 @@ async def test_provider_falls_back_on_503_unavailable(monkeypatch):
 
     provider.agent = types.SimpleNamespace(run=fake_failing_run)
 
-    # In production mode with gemini provider, 503 should gracefully trigger fixture fallback
+    # A guess by the rule-based extractor would be stored as final, so the email waits for the AI instead
     monkeypatch.setattr("app.integrations.llm.pydantic_ai_provider.settings.RELAYN_ENV", "production")
     monkeypatch.setattr("app.integrations.llm.pydantic_ai_provider.settings.AI_PROVIDER", "gemini")
 
-    result = await provider.extract_email(
-        sender="jobs@stripe.com",
-        recipients=["owner@relayn.local"],
-        subject="Application received",
-        body_plain="We received your application for Staff Backend Engineer.",
-    )
+    email = {
+        "sender": "jobs@stripe.com",
+        "recipients": ["owner@relayn.local"],
+        "subject": "Application received",
+        "body_plain": "We received your application for Staff Backend Engineer.",
+    }
+    with pytest.raises(ExtractionUnavailableError):
+        await provider.extract_email(**email)
 
+    monkeypatch.setattr("app.integrations.llm.pydantic_ai_provider.settings.AI_FALLBACK_TO_RULES", True)
+    result = await provider.extract_email(**email)
     assert result.is_career_related is True
     assert result.company_name == "Stripe"
 
@@ -111,6 +116,7 @@ async def test_provider_fallback_preserves_outbound_direction(monkeypatch):
     provider.agent = types.SimpleNamespace(run=fake_failing_run)
     monkeypatch.setattr("app.integrations.llm.pydantic_ai_provider.settings.RELAYN_ENV", "production")
     monkeypatch.setattr("app.integrations.llm.pydantic_ai_provider.settings.AI_PROVIDER", "gemini")
+    monkeypatch.setattr("app.integrations.llm.pydantic_ai_provider.settings.AI_FALLBACK_TO_RULES", True)
 
     result = await provider.extract_email(
         sender="me@example.com",

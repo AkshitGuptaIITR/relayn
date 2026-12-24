@@ -1,12 +1,14 @@
 import asyncio
 import logging
 import signal
-import sys
 from typing import Any
+from sqlalchemy import select
 from app.db.session import async_session_factory
 from app.jobs.dispatcher import JobDispatcher
-from app.jobs.handlers import ProcessEmailHandler, SyncMailboxHandler
+from app.jobs.handlers import ProcessEmailHandler, SyncCalendarHandler, SyncMailboxHandler
 from app.jobs.repository import JobRepository
+from app.models.mailbox import MailboxAccount
+from app.services.sources import backfill_sources
 
 logger = logging.getLogger("relayn.worker")
 
@@ -15,6 +17,7 @@ def create_default_dispatcher() -> JobDispatcher:
     """Builds and registers default job handlers for the background worker."""
     dispatcher = JobDispatcher()
     dispatcher.register("sync_mailbox", SyncMailboxHandler())
+    dispatcher.register("sync_calendar", SyncCalendarHandler())
     dispatcher.register("process_email", ProcessEmailHandler())
     return dispatcher
 
@@ -54,6 +57,8 @@ class BackgroundWorker:
         self._stop_event.clear()
         logger.info("Starting Relayn Background Worker...")
 
+        await self._prepare_existing_records()
+
         # Start periodic scheduler task
         scheduler_task = asyncio.create_task(self._scheduler_loop())
 
@@ -76,6 +81,17 @@ class BackgroundWorker:
             except asyncio.CancelledError:
                 pass
             logger.info("Relayn Background Worker stopped.")
+
+    async def _prepare_existing_records(self) -> None:
+        """Fill in fields added by newer versions for records stored earlier."""
+        try:
+            async with async_session_factory() as session:
+                updated = await backfill_sources(session)
+                await session.commit()
+            if updated:
+                logger.info("Worked out the channel of %d existing opportunities.", updated)
+        except Exception as e:  # Never keep the worker from starting
+            logger.error("Could not prepare existing records: %s", e)
 
     async def _claim_and_execute_one(self) -> bool:
         """Claims one eligible job and executes it with heartbeat protection."""
@@ -150,26 +166,38 @@ class BackgroundWorker:
                         break
 
     async def _scheduler_loop(self) -> None:
-        """Periodic scheduler that enqueues scheduled sync tasks."""
+        """Enqueues the recurring jobs right after start, then once per interval."""
         logger.info("Worker scheduler loop started (interval: %ds)", self.sync_interval_seconds)
         while self.is_running:
             try:
-                await asyncio.sleep(self.sync_interval_seconds)
-                # Enqueue periodic sync job with deduplication key per interval
-                async with async_session_factory() as session:
-                    repo = JobRepository(session)
-                    await repo.enqueue(
-                        job_type="sync_mailbox",
-                        payload={"trigger": "scheduled"},
-                        unique_key="scheduled_sync_mailbox",
-                        priority=1,
-                    )
-                    await session.commit()
-                    logger.debug("Scheduled mailbox sync check enqueued.")
+                await self.enqueue_recurring_jobs()
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logger.error("Error in scheduler loop: %s", e)
+            try:
+                await asyncio.sleep(self.sync_interval_seconds)
+            except asyncio.CancelledError:
+                break
+
+    async def enqueue_recurring_jobs(self) -> None:
+        """Queue one mailbox sync and one calendar sync, unless the previous run is still pending."""
+        async with async_session_factory() as session:
+            generation = (
+                await session.execute(select(MailboxAccount.generation).limit(1))
+            ).scalar_one_or_none() or 1
+            repo = JobRepository(session)
+            for job_type, priority in (("sync_mailbox", 1), ("sync_calendar", 1)):
+                await repo.enqueue(
+                    job_type=job_type,
+                    payload={"trigger": "scheduled"},
+                    unique_key=f"scheduled_{job_type}",
+                    generation=generation,
+                    priority=priority,
+                    recurring=True,
+                )
+            await session.commit()
+            logger.debug("Recurring sync jobs enqueued.")
 
 
 async def main():

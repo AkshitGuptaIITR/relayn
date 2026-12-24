@@ -428,7 +428,7 @@ async def test_expired_history_fallback_scopes_to_last_sync_and_drains_pages(mon
 
 
 @pytest.mark.asyncio
-async def test_api_sync_trigger_drains_remaining_synthetic_emails():
+async def test_api_sync_trigger_imports_every_page_at_once():
     from httpx import ASGITransport, AsyncClient
     from app.auth.dependencies import require_authenticated_owner
     from app.main import app
@@ -446,15 +446,14 @@ async def test_api_sync_trigger_drains_remaining_synthetic_emails():
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
-            # First sync (initial): bounded to 200
+            # The first sync follows every page, so nothing is left behind
             r1 = await client.post("/api/sync/trigger")
             assert r1.status_code == 200
-            assert r1.json()["new_messages"] == 200
+            assert r1.json()["new_messages"] == 300
 
-            # Second sync (UI resync): drains all remaining synthetic emails since last sync
             r2 = await client.post("/api/sync/trigger")
             assert r2.status_code == 200
-            assert r2.json()["new_messages"] == 100
+            assert r2.json()["new_messages"] == 0
 
             # Purge resets both last_history_id and last_synced_at
             r_purge = await client.post("/api/settings/purge")

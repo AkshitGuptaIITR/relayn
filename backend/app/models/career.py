@@ -85,6 +85,14 @@ class Opportunity(Base, TimestampMixin):
         nullable=False,
     )  # confirmed, inferred, manual
 
+    # Where the opportunity came from: cold_email, linkedin, company_site, job_board, recruiter, referral, other.
+    # NULL means it has not been worked out yet.
+    source: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+
+    # Follow-up controls set by the owner
+    snoozed_until: Mapped[datetime.date | None] = mapped_column(Date, nullable=True)
+    nudges_muted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+
     # Optimistic concurrency lock
     record_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
@@ -132,6 +140,8 @@ class OpportunityContact(Base):
         ForeignKey("contacts.id", ondelete="CASCADE"),
         primary_key=True,
     )
+    # The owner marked this person as the wrong one to follow up with here
+    is_excluded: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
 
     opportunity: Mapped["Opportunity"] = relationship("Opportunity", back_populates="contacts")
     contact: Mapped["Contact"] = relationship("Contact", back_populates="opportunities")
@@ -208,6 +218,13 @@ class Milestone(Base, TimestampMixin):
         default="pending",
         nullable=False,
     )  # pending, completed, cancelled, missed
+
+    # Google Calendar event this milestone mirrors, if any
+    calendar_event_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+
+    # Interview log, filled in by the owner afterwards
+    outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)  # good, mixed, poor, did_not_happen
+    outcome_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     opportunity: Mapped["Opportunity"] = relationship("Opportunity", back_populates="milestones")
 

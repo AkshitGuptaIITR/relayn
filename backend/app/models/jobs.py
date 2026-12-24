@@ -52,6 +52,9 @@ class Job(Base, TimestampMixin):
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
     
+    # Earliest time the job may be claimed; set after a failure so retries back off
+    run_after: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # Error diagnostics
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     completed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

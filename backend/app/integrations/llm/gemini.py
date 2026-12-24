@@ -1,3 +1,4 @@
+import datetime
 import json
 import logging
 from google import genai
@@ -90,12 +91,14 @@ class GeminiProvider:
         subject: str,
         body_plain: str,
         direction: str = "inbound",
+        sent_at: datetime.datetime | None = None,
     ) -> EmailExtractionResult:
         if not self.client:
-            return await self.fallback.extract_email(sender, recipients, subject, body_plain, direction=direction)
+            return await self.fallback.extract_email(sender, recipients, subject, body_plain, direction=direction, sent_at=sent_at)
 
         user_content = f"""
 Direction: {direction.upper()}
+Sent at: {sent_at.isoformat() if sent_at else "unknown"}
 Sender: {sender}
 Recipients: {', '.join(recipients)}
 Subject: {subject}
@@ -122,8 +125,12 @@ Email Body:
                 return EmailExtractionResult(**data)
             else:
                 logger.warning("Empty response from Gemini; falling back to fixture extractor.")
-                return await self.fallback.extract_email(sender, recipients, subject, body_plain)
+                return await self.fallback.extract_email(
+                    sender, recipients, subject, body_plain, direction=direction, sent_at=sent_at
+                )
 
         except Exception as e:
             logger.exception("Gemini extraction error: %s; falling back to deterministic fixture.", e)
-            return await self.fallback.extract_email(sender, recipients, subject, body_plain)
+            return await self.fallback.extract_email(
+                    sender, recipients, subject, body_plain, direction=direction, sent_at=sent_at
+                )
