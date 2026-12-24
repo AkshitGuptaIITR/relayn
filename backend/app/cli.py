@@ -1,5 +1,6 @@
 import asyncio
 import secrets
+import signal
 import subprocess
 import sys
 import time
@@ -123,6 +124,13 @@ def up(
     else:
         console.print("[yellow]The web app is not built. Run 'pnpm build' or 'pnpm dev' in frontend/.[/yellow]")
     exit_code = 0
+
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    # Also stop both processes when a service manager or a closed terminal ends this command
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
     try:
         while True:
             for name, process in processes.items():

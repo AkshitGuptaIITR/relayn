@@ -10,6 +10,7 @@ from app.core.clock import resolve_owner_timezone
 from app.db.session import get_db_session
 from app.models.career import Milestone, Opportunity, OpportunityContact
 from app.schemas.planner import (
+    AddContactRequest,
     CreateMilestoneRequest,
     CreateOpportunityRequest,
     ExcludeContactRequest,
@@ -87,6 +88,18 @@ async def record_outcome(
     await actions.record_outcome(db, milestone, payload.outcome, payload.notes)
     await db.commit()
     return {"status": "ok"}
+
+
+@router.post("/opportunities/{opportunity_id}/contacts", status_code=status.HTTP_201_CREATED)
+async def add_contact(
+    opportunity_id: uuid.UUID, payload: AddContactRequest, db: AsyncSession = Depends(get_db_session)
+):
+    """Add the right person to write to."""
+    contact = await actions.add_contact(
+        db, await _load(db, opportunity_id), payload.name, payload.email, payload.role
+    )
+    await db.commit()
+    return {"id": contact.id}
 
 
 @router.patch("/opportunities/{opportunity_id}/contacts/{contact_id}")

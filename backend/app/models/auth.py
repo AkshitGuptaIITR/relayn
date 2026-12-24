@@ -3,6 +3,7 @@ import uuid
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
+from app.core.config import settings
 from app.db.base import Base, TimestampMixin
 
 
@@ -14,7 +15,9 @@ class InstallationState(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False, default=1)
     is_setup_completed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_demo_mode: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    timezone: Mapped[str] = mapped_column(String(64), default="UTC", nullable=False)
+    timezone: Mapped[str] = mapped_column(
+        String(64), default=lambda: settings.RELAYN_TIMEZONE, nullable=False
+    )
     owner_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Name used to sign follow-up drafts
     owner_name: Mapped[str | None] = mapped_column(String(128), nullable=True)

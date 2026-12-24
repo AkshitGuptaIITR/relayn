@@ -226,5 +226,11 @@ class MilestoneOutcomeRequest(BaseModel):
     notes: str | None = Field(default=None, max_length=10_000)
 
 
+class AddContactRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    email: str = Field(..., max_length=255, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    role: str | None = Field(default=None, max_length=128)
+
+
 class ExcludeContactRequest(BaseModel):
     is_excluded: bool

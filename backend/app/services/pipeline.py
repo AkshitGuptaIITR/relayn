@@ -198,10 +198,12 @@ class CareerPipelineService:
                     .where(Opportunity.company_id == company.id)
                     .where(Opportunity.status.notin_(["rejected", "withdrawn"]))
                     .order_by(Opportunity.updated_at.desc())
-                    .limit(1)
                 )
-                contact_opp_res = await session.execute(contact_opp_stmt)
-                opportunity = contact_opp_res.scalar_one_or_none()
+                # One recruiter often handles several roles, so the role has to fit too
+                known_opps = (await session.execute(contact_opp_stmt)).scalars().unique().all()
+                opportunity = next(
+                    (o for o in known_opps if roles_compatible(o.role_title, extracted.role_title)), None
+                )
 
             # Steps C to E: match by company and role. A different, specific role at the same company is a
             # separate application, and unknown companies are never matched to each other.

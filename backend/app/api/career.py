@@ -90,10 +90,18 @@ async def list_opportunities(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Returns list of opportunities with company and latest activity."""
+    # The latest event, not the row's update time: an import touches every row on the same day
+    last_event_at = (
+        select(func.max(OpportunityEvent.occurred_at))
+        .where(OpportunityEvent.opportunity_id == Opportunity.id)
+        .correlate(Opportunity)
+        .scalar_subquery()
+    )
+    last_activity_at = func.coalesce(last_event_at, Opportunity.updated_at).label("last_activity_at")
     stmt = (
-        select(Opportunity)
+        select(Opportunity, last_activity_at)
         .options(selectinload(Opportunity.company), selectinload(Opportunity.follow_ups), selectinload(Opportunity.milestones))
-        .order_by(Opportunity.updated_at.desc())
+        .order_by(last_activity_at.desc())
     )
 
     if status_filter:
@@ -102,12 +110,11 @@ async def list_opportunities(
         stmt = stmt.where(Opportunity.opportunity_type == type_filter)
 
     result = await db.execute(stmt)
-    opps = result.scalars().all()
     now = datetime.datetime.now(datetime.timezone.utc)
     today = await _resolve_owner_today(db, now)
 
     summaries = []
-    for opp in opps:
+    for opp, active_at in result.all():
         pending_tasks = len([f for f in opp.follow_ups if f.status == "pending"])
         interviews = len(
             [
@@ -128,7 +135,7 @@ async def list_opportunities(
                 salary_text=opp.salary_text,
                 location=opp.location,
                 source=opp.source,
-                last_activity_at=opp.updated_at,
+                last_activity_at=active_at,
                 pending_follow_ups_count=pending_tasks,
                 upcoming_interviews_count=interviews,
             )
@@ -556,7 +563,7 @@ async def resolve_review_proposal(
 
 
 STATUS_LABELS: list[tuple[str, str]] = [
-    ("lead", "Recruiter Lead"),
+    ("lead", "Lead"),
     ("applied", "Applied"),
     ("screening", "Screening"),
     ("assessment", "Assessment / OA"),

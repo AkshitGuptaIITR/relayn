@@ -169,6 +169,25 @@ async def test_draft_never_uses_the_wrong_contact(demo, client):
     assert draft["written_by"] == "template" and draft["notice"]
 
 
+async def test_snoozing_on_the_brief_also_moves_the_follow_up(demo, client):
+    item = await action(client, "follow_up", "Leverstone")
+
+    async def state() -> str:
+        return next(n["state"] for n in (await client.get("/api/nudges")).json() if n["company_name"] == "Leverstone")
+
+    await client.post("/api/brief/actions", json={"key": item["key"], "action": "snoozed", "until": noon(3).date().isoformat()})
+    assert await state() == "later"
+    await client.post("/api/brief/actions", json={"key": item["key"], "action": "reopen"})
+    assert await state() == "now"
+
+
+async def test_list_shows_the_last_event_not_the_import_time(demo, client):
+    rows = (await client.get("/api/career/opportunities")).json()
+    leverstone = next(r for r in rows if r["company_name"] == "Leverstone")
+    active = datetime.datetime.fromisoformat(leverstone["last_activity_at"]).astimezone(IST).date()
+    assert active == noon(-12).date()
+
+
 async def test_mute_and_snooze_follow_ups(demo, client):
     target = await opportunity_id("Leverstone")
 
@@ -190,6 +209,11 @@ async def test_excluding_a_contact(demo, client):
     assert (await client.patch(url, json={"is_excluded": True})).status_code == 200
     nudges = (await client.get("/api/nudges")).json()
     assert next(n for n in nudges if n["opportunity_id"] == str(target))["state"] == "needs_contact"
+
+    added = await client.post(f"/api/career/opportunities/{target}/contacts", json={"name": "Ada Moss", "email": "ada@leverstone.example"})
+    assert added.status_code == 201
+    nudge = next(n for n in (await client.get("/api/nudges")).json() if n["opportunity_id"] == str(target))
+    assert nudge["state"] == "now" and nudge["contact"]["name"] == "Ada Moss"
 
 
 async def test_adding_an_opportunity_by_hand(empty_db, client):

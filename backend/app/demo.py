@@ -30,6 +30,18 @@ from app.services.sync import DEMO_MAILBOX_ADDRESS
 
 OWNER = f"Sam Rivera <{DEMO_MAILBOX_ADDRESS}>"
 
+APPLIED_TO = (
+    "Aldermoor", "Basalt Works", "Cindergate", "Dovetail Freight", "Emberline", "Foxglove Bio", "Gullwing Labs",
+    "Hollowbrook", "Inkwell Legal", "Juniper Trail", "Kestrel Grid", "Lanternfish", "Mosswood", "Nightjar Systems",
+    "Oakhaven", "Pebblestack", "Quarrystone", "Riverbend Tax", "Saltmarsh", "Thistledown", "Umberfield",
+    "Violet Harbor", "Wrenfield", "Yarrow Health", "Zephyr Rail", "Birchline",
+)
+WRITTEN_TO = (
+    ("Amberloop", "Noor Aziz"), ("Bluegrain", "Theo Marsh"), ("Clearfen", "Lucia Prado"), ("Driftwood AI", "Hana Sato"),
+    ("Eastlight", "Marcus Boyd"), ("Fieldnote", "Asha Verma"), ("Glasswing", "Pavel Novak"), ("Highmoor", "Erin Walsh"),
+    ("Ironbark", "Femi Ade"), ("Kitewing", "Sofia Lund"), ("Longacre", "Dev Malhotra"), ("Marrowbone", "Julia Stein"),
+)
+
 
 class DemoRefusedError(RuntimeError):
     """The database holds records that demo data must not touch."""
@@ -61,7 +73,7 @@ class _Seeder:
             role_title=role,
             status=status,
             source=source,
-            opportunity_type="lead" if source == "recruiter" else "application",
+            opportunity_type="lead" if source == "recruiter" or status == "lead" else "application",
         )
         self.session.add(opportunity)
         await self.session.flush()
@@ -255,11 +267,11 @@ async def _story(s: _Seeder) -> None:
     opp, _ = await s.opportunity("Granite Pay", "Backend Engineer", "rejected", "company_site")
     await s.email(opp, s.at(-1, 9), "rejection_received", "Granite Pay chose other candidates", "Your application",
                   "We have decided to move forward with other candidates.", "no-reply@granitepay.example", intent="rejection_notice")
-    for index in range(26):
-        opp, _ = await s.opportunity(f"Company Site {index + 1:02d}", "Software Engineer", "rejected" if index % 3 == 0 else "applied", "company_site")
+    for index, name in enumerate(APPLIED_TO):
+        opp, _ = await s.opportunity(name, "Software Engineer", "rejected" if index % 3 == 0 else "applied", "company_site")
         await s.email(opp, s.at(-2 - index), "application_submitted", "Application received", "Thank you for applying",
                       "We received your application.", "no-reply@careers.example", intent="application_acknowledgment")
-    for index in range(12):
-        opp, who = await s.opportunity(f"Studio {chr(65 + index)}", "AI Engineer", "lead", "cold_email", f"Contact {chr(65 + index)}")
+    for index, (name, person) in enumerate(WRITTEN_TO):
+        opp, who = await s.opportunity(name, "AI Engineer", "lead", "cold_email", person)
         await s.email(opp, s.at(-8 - index), "candidate_outreach_sent", f"You wrote to {who.name}",
                       "AI Engineer role", "I would love to help your team.", to=who.email)

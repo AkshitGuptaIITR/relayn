@@ -329,10 +329,15 @@ class GmailGateway:
                     # Deleted emails and discarded/sent Gmail drafts appear in history.list but 404 on messages.get
                     logger.info("Skipping Gmail message %s: no longer exists in mailbox (404 notFound).", message_id)
                     return None
-                if ("rateLimitExceeded" in err_str or "403" in err_str or "429" in err_str) and attempt < max_retries - 1:
+                # Without an HTTP status it is a network problem
+                is_temporary = "rateLimitExceeded" in err_str or status_code in (None, 403, 429, 500, 502, 503, 504)
+                if is_temporary and attempt < max_retries - 1:
                     backoff = 6 * (attempt + 1)
-                    logger.warning("Gmail rate limit encountered on message %s; sleeping %ds before retry...", message_id, backoff)
+                    logger.warning("Could not fetch Gmail message %s yet; waiting %ds before retry...", message_id, backoff)
                     time.sleep(backoff)
+                elif is_temporary:
+                    # Skipping the message would lose it for good; a failed sync runs again
+                    raise
                 else:
                     logger.error("Failed to fetch Gmail message %s: %s", message_id, e)
                     return None

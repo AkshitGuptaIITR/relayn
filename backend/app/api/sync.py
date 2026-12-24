@@ -7,6 +7,7 @@ from app.db.session import get_db_session
 from app.models.jobs import Job
 from app.models.mailbox import EmailMessage, MailboxAccount
 from app.schemas.sync import JobStatusResponse, SyncTriggerResponse
+from app.services.calendar_sync import CalendarSyncService
 from app.services.sync import MailboxSyncService
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
@@ -24,6 +25,11 @@ async def trigger_sync(
             trigger="manual_trigger",
             drain_all=True,
         )
+        try:
+            await CalendarSyncService().sync_calendar()
+        except Exception:
+            # The reason is stored on the mailbox and shown on the Today page; the emails are in
+            pass
         return SyncTriggerResponse(
             message=f"Mailbox sync completed successfully. Ingested {new_count} new messages.",
             new_messages=new_count,

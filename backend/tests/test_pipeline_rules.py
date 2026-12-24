@@ -78,6 +78,17 @@ async def test_two_roles_at_one_company_stay_apart(inbox):
     }
 
 
+async def test_one_recruiter_with_two_roles_keeps_both(inbox):
+    recruiter = [{"name": "Priya Nair", "email": "priya@northlight.example"}]
+    await inbox.receive(1, "a", role_title="AI Engineer", contacts=recruiter, **APPLIED)
+    await inbox.receive(2, "b", role_title="Backend Engineer", contacts=recruiter, **INTERVIEW)
+    await inbox.receive(3, "c", role_title="Senior Backend Engineer", contacts=recruiter, **INTERVIEW)
+    assert {o.role_title: o.status for o in await opportunities()} == {
+        "AI Engineer": "applied",
+        "Backend Engineer": "interviewing",
+    }
+
+
 async def test_newer_interview_reopens_a_rejected_application(inbox):
     await inbox.receive(1, "a", role_title="AI Engineer", **APPLIED)
     await inbox.receive(4, "b", role_title="AI Engineer", **REJECTED)

@@ -87,19 +87,7 @@ async def create_opportunity(
     await session.flush()
 
     if payload.contact_email:
-        email = payload.contact_email.strip().lower()
-        contact = (
-            await session.execute(select(Contact).where(func.lower(Contact.email) == email))
-        ).scalar_one_or_none()
-        if contact is None:
-            contact = Contact(
-                company_id=company.id,
-                name=(payload.contact_name or "").strip() or email.split("@")[0].replace(".", " ").title(),
-                email=email,
-            )
-            session.add(contact)
-            await session.flush()
-        session.add(OpportunityContact(opportunity_id=opportunity.id, contact_id=contact.id))
+        await add_contact(session, opportunity, payload.contact_name or "", payload.contact_email)
 
     event_type = {
         "cold_email": "candidate_outreach_sent",
@@ -114,6 +102,30 @@ async def create_opportunity(
     )
     await session.flush()
     return opportunity
+
+
+async def add_contact(
+    session: AsyncSession, opportunity: Opportunity, name: str, email: str, role: str | None = None
+) -> Contact:
+    """Link a person to an opportunity, reusing the contact when the address is known."""
+    email = email.strip().lower()
+    contact = (await session.execute(select(Contact).where(func.lower(Contact.email) == email))).scalar_one_or_none()
+    if contact is None:
+        contact = Contact(
+            company_id=opportunity.company_id,
+            name=name.strip() or email.split("@")[0].replace(".", " ").title(),
+            email=email,
+            role=(role or "").strip() or None,
+        )
+        session.add(contact)
+        await session.flush()
+    link = await session.get(OpportunityContact, (opportunity.id, contact.id))
+    if link is None:
+        session.add(OpportunityContact(opportunity_id=opportunity.id, contact_id=contact.id))
+    else:
+        link.is_excluded = False
+    await session.flush()
+    return contact
 
 
 async def merge_opportunities(session: AsyncSession, target: Opportunity, duplicate: Opportunity) -> None:

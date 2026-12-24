@@ -4,6 +4,12 @@
 
 Relayn is a private, local-first, autonomous career relationship management agent engineered specifically for software engineers and tech professionals. By connecting securely and directly to your Gmail inbox via read-only OAuth, Relayn continuously monitors career communications, extracts structured hiring intelligence with **Pydantic AI**, tracks multi-round technical interview loops, maintains an immutable evidence timeline, and visualizes your entire application-to-offer funnel with authentic **D3 Sankey diagrams**.
 
+Every morning it answers three questions: what happened yesterday, what is coming up, and whom should you write to today.
+
+![The Today page with fictional demo data](docs/today.png)
+
+*The screenshot shows fictional data. See it yourself in a few minutes: [try it with demo data](#try-it-with-demo-data).*
+
 ---
 
 ## 📑 Table of Contents
@@ -44,11 +50,32 @@ Relayn is **not** a chat window where you ask questions about your resume, nor i
 2. **Deterministic Governance Over Raw LLM Outputs.**  
    AI models can hallucinate. Relayn treats LLMs as **proposal engines**, not unrestrained database manipulators. Extraction results pass through strict Pydantic v2 validation and transactional state machines. Older emails cannot revert newer statuses, and low-confidence classifications are quarantined in a **Human Review Queue**.
 3. **Strictly Read-Only & Zero-Exfiltration Privacy.**  
-   Relayn requires only `gmail.readonly`. It **never** requests permissions to send emails, modify mailbox labels, or create drafts. Your career history remains on your local machine in your own PostgreSQL database.
+   Relayn requires only `gmail.readonly`, plus `calendar.events.readonly` if you want your booked interviews. It **never** requests permissions to send emails, modify mailbox labels, or create drafts: it writes follow-up text for you, and you send it from Gmail. Your career history remains on your local machine in your own PostgreSQL database.
 
 ---
 
 ## 3. Key Capabilities & Feature Highlights
+
+### ☀️ Today: your daily brief
+- **To-do list**: interviews, deadlines, people waiting for your reply, follow-ups that are due, interviews to write notes about, and your weekly outreach goal, in order of importance. Mark items as done, get reminded later, or undo.
+- **What happened**: everything from yesterday, or from any other day, grouped into replies, applications, interviews and rejections.
+- **Coming up**: the next two weeks of interviews and deadlines from Gmail and Google Calendar.
+- **This week**: cold emails, applications, replies and interviews against your goal and last week, plus which channel brings the most calls.
+- **Copy as text**: the full brief for Notion, or a version without companies, people and roles that you can share. `uv run python -m app.cli brief` prints the same text.
+
+### ✉️ Follow-ups that know when to stop
+Relayn reads each conversation and decides whose turn it is:
+
+| Situation | What Relayn suggests |
+|---|---|
+| Someone asked you something | Reply now |
+| You had an interview in the last 2 days | Send a thank-you |
+| You had an interview and heard nothing | Follow up after 5 working days |
+| You wrote last | Follow up after 5 working days, twice at most |
+| An interview is booked | Wait until 3 days after it |
+| No answer to three messages | Stop, and move on |
+
+Each one comes with a draft that you can edit, copy and open in the right Gmail thread. With Gemini configured, *Write with AI* bases the draft on the conversation. You can mark a contact as the wrong person, log LinkedIn messages and calls, add opportunities by hand and merge duplicates.
 
 ### 📊 1. Executive Career Dashboard & 8-Stage True Sankey Diagram
 - **Authentic Sankey Diagram**: Built with `d3-sankey`, featuring cubic Bézier flow ribbons whose widths are strictly proportional to applicant volume:
@@ -63,7 +90,8 @@ Unlike generic trackers, Relayn understands tech hiring loops:
 - **Interview Preparation Notes**: Surfaces candidate prep advice extracted from recruiter bodies (e.g. *"Please prepare a 10-minute presentation on a recent distributed project"*).
 
 ### 📬 3. Intelligent Dual-Mode Mailbox Gateway
-- **Live Gmail Integration**: Queries your actual inbox for career keywords across a configurable lookback window (default: 12 months) with cursor-based incremental sync (`history.list`).
+- **Live Gmail Integration**: Searches your inbox for career mail across a configurable window (`RELAYN_IMPORT_LOOKBACK_DAYS`, 180 days by default), then keeps up with cursor-based incremental sync (`history.list`).
+- **Google Calendar (optional)**: Matches booked interviews to opportunities. Only career events are stored, never private ones.
 - **Offline Synthetic Demo Mode**: Bundled with a rich library of realistic synthetic engineering emails for immediate evaluation without Google credentials or internet access.
 
 ### 🛡️ 4. Human-in-the-Loop Review Queue
@@ -138,10 +166,10 @@ flowchart TD
 ### Extraction Workflow:
 1. **Raw Persistence**: Emails are fetched from Gmail and saved to `email_messages` *before* AI extraction. An LLM outage will never lose messages or trigger re-imports.
 2. **Pydantic AI Extraction**: The email's plain text is analyzed by `PydanticAIExtractionProvider` against the strict `EmailExtractionResult` schema. If an invalid field is returned, Pydantic AI sends the error back to the model for automatic correction.
-3. **Resilience Fallback**: If Gemini hits a daily quota limit (`429`) or Google API spikes (`503`), the system transparently routes the email through the local **Deterministic Fixture Extractor**, ensuring 100% uptime.
+3. **Retry Instead of Guessing**: If Gemini hits a quota limit (`429`) or is overloaded (`503`), the email stays queued and is retried with growing pauses. The Today page shows how many emails are waiting. Set `AI_FALLBACK_TO_RULES=true` to use the local rule-based extractor instead, which is faster but makes more mistakes.
 4. **Monotonic Status Projection**: The pipeline enforces a unidirectional rank:
    $$\text{Lead} < \text{Applied} < \text{Screening} < \text{Assessment} < \text{Interviewing} < \text{Offer} / \text{Rejected}$$
-   Historical emails arriving out of order will never demote an active offer or interview loop back to "Applied".
+   Historical emails arriving out of order will never demote an active offer or interview loop back to "Applied". One exception uses the email dates: a rejected application reopens when a **newer** email shows a screen, assessment, interview or offer.
 
 ---
 
@@ -204,6 +232,9 @@ RELAYN_APP_URL=http://localhost:3000
 RELAYN_PASSWORD_HASH=$argon2id$v=19$m=65536,t=3,p=4$...
 RELAYN_SESSION_SECRET=e38f5ace7d68f757ae8ff78b88ffd60f5d11bcf3e4b693bffe837a7f21512082
 
+# Your timezone decides when a day starts and ends
+RELAYN_TIMEZONE=Asia/Kolkata
+
 # Local Database (Adjust user/password if different)
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/relayn
 
@@ -223,7 +254,17 @@ Apply the initial schema and SWE interview round tables to PostgreSQL:
 cd backend
 uv run alembic upgrade head
 ```
-*(You will see Alembic apply migrations up to `cf4a4e162604` successfully).*
+
+### Try it with demo data
+To look around without connecting Gmail, use a second database, so demo and real data never mix:
+```powershell
+# In psql or pgAdmin: CREATE DATABASE relayn_demo;
+cd backend
+$env:DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/relayn_demo"
+uv run alembic upgrade head
+uv run python -m app.cli seed-demo
+```
+Then start Relayn from the same terminal ([section 9](#9-running-the-application-locally)). All companies and people in the demo are invented, and its dates are always relative to today.
 
 ---
 
@@ -232,11 +273,11 @@ uv run alembic upgrade head
 To connect your real Gmail mailbox:
 
 1. Visit the [Google Cloud Console](https://console.cloud.google.com/) and create a project named **Relayn**.
-2. **Enable Gmail API**: Search for "Gmail API" and click **Enable**.
+2. **Enable the APIs**: Search for "Gmail API" and click **Enable**. Do the same for "Google Calendar API" if you want your booked interviews.
 3. **Configure OAuth Consent Screen**:
    - User Type: **External** → Click **Create**.
    - App Name: `Relayn`, support email: your email.
-   - **Scopes**: Click *Add or Remove Scopes*, search and select `https://www.googleapis.com/auth/gmail.readonly`.
+   - **Scopes**: Click *Add or Remove Scopes*, search and select `https://www.googleapis.com/auth/gmail.readonly`, and `https://www.googleapis.com/auth/calendar.events.readonly` for the calendar.
    - **Test Users**: Click *+ Add Users* and enter your personal Gmail address.
 4. **Create Web Credentials**:
    - Go to **APIs & Services** → **Credentials** → **Create Credentials** → **OAuth client ID**.
@@ -256,22 +297,34 @@ To connect your real Gmail mailbox:
 
 ## 9. Running the Application Locally
 
-Running Relayn requires three components: the Backend API, the Frontend Web UI, and the Background Worker. Open separate terminal windows:
+### Everyday use: one command
+Build the web app once, and again after each update:
+```powershell
+cd frontend
+pnpm install
+pnpm build
+cd ../backend
+uv run python -m app.cli up
+```
+This applies migrations and starts the API and the worker together. Open **`http://localhost:8000`**, and press Ctrl+C to stop. Set `RELAYN_APP_URL=http://localhost:8000` in `.env`, so Google sends you back to the right address.
 
-### Terminal 1: FastAPI Backend
+### Development: three terminals
+For live reloading, run the Backend API, the Frontend Web UI and the Background Worker in separate terminal windows:
+
+#### Terminal 1: FastAPI Backend
 ```powershell
 cd backend
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
-### Terminal 2: Vite React Frontend
+#### Terminal 2: Vite React Frontend
 ```powershell
 cd frontend
 pnpm install
 pnpm dev
 ```
 
-### Terminal 3: Python Background Worker
+#### Terminal 3: Python Background Worker
 ```powershell
 cd backend
 uv run python -m app.worker
@@ -279,9 +332,9 @@ uv run python -m app.worker
 
 Open your browser to: **`http://localhost:3000`**
 1. Unlock the app using your master password.
-2. In **Settings**, click **"Connect Real Gmail Account"** (or use Synthetic Demo Mode).
-3. In **Dashboard** or **Opportunities**, click **"Sync Mailbox Now"**.
-4. Watch the background worker process emails and populate your interactive career dashboard!
+2. In **Settings**, click **"Connect Real Gmail Account"** and allow Gmail and Calendar.
+3. In **Today**, click **"Sync now"**. The first import can take a while, and the page shows how many emails are waiting.
+4. Set your name and weekly goals in **Settings**.
 
 ---
 
@@ -292,7 +345,11 @@ Relayn features comprehensive test suites covering unit logic, database queue op
 ```powershell
 cd backend
 
-# Run the entire test suite (18 automated tests)
+# Once: create the test database (in psql: CREATE DATABASE relayn_test;) and migrate it
+$env:DATABASE_URL="postgresql+asyncpg://postgres:root@localhost:5432/relayn_test"
+uv run alembic upgrade head
+
+# Run the entire test suite
 uv run pytest
 
 # Run individual test modules
@@ -300,6 +357,8 @@ uv run pytest tests/test_jobs_repository.py      # Atomic queue & lease claims
 uv run pytest tests/test_google_oauth.py         # PKCE & state security
 uv run pytest tests/test_pydantic_ai_provider.py # AI extraction & fallback
 uv run pytest tests/test_pipeline_e2e.py         # Full email-to-opportunity loop
+uv run pytest tests/test_nudges.py               # Follow-up rules
+uv run pytest tests/test_brief_api.py            # Daily brief and owner actions
 ```
 
 ---
@@ -310,10 +369,16 @@ uv run pytest tests/test_pipeline_e2e.py         # Full email-to-opportunity loo
 When using a private personal developer project in "Testing" mode, Google displays a standard warning on the consent screen. Simply click **"Advanced"** → **"Go to Relayn (unsafe)"** and proceed.
 
 ### Q: What happens if I hit the Gemini Free Tier limit?
-Relayn is built with graceful degradation. If Google returns `429 Quota Exceeded`, the system logs a clean warning and transparently switches to the local deterministic extraction engine without crashing the worker or dropping any emails.
+No email is lost. Emails that could not be read stay queued and are retried with pauses of up to an hour. If they still fail after 10 attempts, use **Retry failed** in Settings. Job alerts and newsletters are filed by rules and never use your quota.
+
+### Q: I used an older version. How do I get the improved results for old emails?
+Emails that were already processed are not read again by themselves. To rebuild everything from Gmail, stop the worker and run `uv run python reset_and_sync.py --enqueue-only`, then start Relayn. This **deletes your current records, including notes and manual changes**, and reads each email with Gemini again.
+
+### Q: Interviews from my calendar are missing.
+Open **Settings** and click **"Add calendar"**. If you connected Gmail before calendar support existed, Google has to ask for permission once more. Events that match no opportunity appear on the Today page, where you can choose the company.
 
 ### Q: How do I switch back to Offline Synthetic Demo Mode?
-Go to **Settings** (`http://localhost:3000/settings`), click **"Disconnect Mailbox"**, and click **"Purge All Career Data"**. Next time you click "Sync Mailbox Now", it will cleanly ingest the bundled 29 synthetic engineering fixtures.
+Use a separate database, as described in [Try it with demo data](#try-it-with-demo-data). A database that was connected to a real mailbox never receives sample emails, so the two cannot mix.
 
 ---
 

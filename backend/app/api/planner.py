@@ -129,6 +129,11 @@ async def decide_action(payload: BriefActionRequest, db: AsyncSession = Depends(
         await db.commit()
         return {"status": "ok", "action": payload.action}
 
+    if kind == "nudge" and payload.action == "snoozed":
+        opportunity = await _by_reference(db, Opportunity, reference)
+        if opportunity:
+            opportunity.snoozed_until = payload.until  # The Follow-ups page must agree
+
     if state is None:
         state = BriefActionState(key=payload.key, status=payload.action)
         db.add(state)
@@ -150,6 +155,10 @@ async def _undo(db: AsyncSession, kind: str, reference: str) -> None:
         milestone = await _by_reference(db, Milestone, reference)
         if milestone and milestone.outcome is not None:
             await reopen_milestone(db, milestone)
+    elif kind == "nudge":
+        opportunity = await _by_reference(db, Opportunity, reference)
+        if opportunity:
+            opportunity.snoozed_until = None
     elif kind == "sent":
         event = await _by_reference(db, OpportunityEvent, reference)
         if event and event.event_type == "follow_up_sent":

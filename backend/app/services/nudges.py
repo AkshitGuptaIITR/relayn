@@ -392,9 +392,9 @@ async def load_situations(
                 if link.contact
             ],
             interviews=[
-                Interview(as_utc(m.scheduled_at), m.title, m.outcome != "did_not_happen")
+                Interview(at, m.title, m.outcome != "did_not_happen")
                 for m in opportunity.milestones
-                if _counts_as_interview(m)
+                if (at := _interview_time(m)) is not None
             ],
             snoozed_until=opportunity.snoozed_until,
             has_open_assignment=any(
@@ -405,12 +405,15 @@ async def load_situations(
     return result
 
 
-def _counts_as_interview(milestone: Milestone) -> bool:
-    return (
-        milestone.milestone_type == "interview"
-        and milestone.scheduled_at is not None
-        and milestone.status in ("pending", "completed")
-    )
+def _interview_time(milestone: Milestone) -> datetime.datetime | None:
+    """When the interview is. A day without a time counts as noon, so it still pauses follow-ups."""
+    if milestone.milestone_type != "interview" or milestone.status not in ("pending", "completed"):
+        return None
+    if milestone.scheduled_at:
+        return as_utc(milestone.scheduled_at)
+    if milestone.scheduled_date:
+        return datetime.datetime.combine(milestone.scheduled_date, datetime.time(12), tzinfo=datetime.timezone.utc)
+    return None
 
 
 async def load_nudges(

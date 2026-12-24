@@ -4,7 +4,7 @@ import datetime
 import logging
 import sys
 from pathlib import Path
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 # Add backend directory to path if executed standalone
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -37,6 +37,8 @@ async def wipe_database():
                     opportunities,
                     contacts,
                     companies,
+                    calendar_events,
+                    brief_action_states,
                     email_messages,
                     jobs
                 CASCADE;
@@ -52,6 +54,7 @@ async def wipe_database():
             mb.sync_status = "idle"
             mb.sync_error = None
             mb.last_synced_at = None
+            mb.calendar_synced_at = None
             mb.generation += 1
 
         await session.commit()
@@ -95,19 +98,19 @@ def build_backfill_query(
 
 
 async def run_sync_and_pipeline(
-    limit: int,
+    limit: int | None,
     synthetic: bool = False,
     query_override: str | None = None,
     advance_cursor: bool = True,
     enqueue_only: bool = False,
 ):
     """
-    Syncs up to `limit` emails (via real Gmail or synthetic gateway),
+    Syncs emails (via real Gmail or synthetic gateway), all of them unless `limit` is set,
     then either leaves `process_email` jobs queued for the running worker (`enqueue_only=True`)
     or executes the AI career pipeline inline for newly ingested emails.
     """
     source_name = "Synthetic Test Fixtures" if synthetic else "Real Gmail Inbox"
-    logger.info(f"📥 Connecting to {source_name} to sync up to {limit} emails...")
+    logger.info(f"📥 Connecting to {source_name} to sync {f'up to {limit}' if limit else 'all matching'} emails...")
     if query_override:
         logger.info(f"🔎 Using query override: {query_override}")
     sync_service = MailboxSyncService()
@@ -115,7 +118,8 @@ async def run_sync_and_pipeline(
     # Step 1: Sync emails into database
     count = await sync_service.sync_mailbox(
         trigger="manual_backfill" if not advance_cursor else "manual_reset",
-        limit=limit,
+        limit=limit or 200,
+        drain_all=limit is None,
         query_override=query_override,
         advance_cursor=advance_cursor,
     )
@@ -170,19 +174,29 @@ async def run_sync_and_pipeline(
         if not synthetic:
             await asyncio.sleep(0.25)
 
-    # Step 3: Complete / clear queued jobs so no stranded jobs remain
+    # Step 3: Close the jobs of processed emails. Jobs of failed emails stay queued for the worker.
     async with async_session_factory() as session:
         await session.execute(
             text("""
                 UPDATE jobs 
                 SET status = 'completed', completed_at = :now 
                 WHERE job_type = 'process_email' AND status = 'queued'
+                  AND EXISTS (
+                      SELECT 1 FROM email_messages
+                      WHERE is_processed AND 'process_email_' || email_messages.id = jobs.unique_key
+                  )
             """),
             {"now": datetime.datetime.now(datetime.timezone.utc)},
         )
         await session.commit()
+        waiting = (
+            await session.execute(select(func.count(EmailMessage.id)).where(EmailMessage.is_processed.is_(False)))
+        ).scalar()
 
-    logger.info("🎉 All emails successfully processed into career records! Queue is clean.")
+    if waiting:
+        logger.warning("%d emails could not be read yet. Start the worker to retry them.", waiting)
+    else:
+        logger.info("🎉 All emails successfully processed into career records! Queue is clean.")
 
 
 async def main():
@@ -194,8 +208,8 @@ async def main():
         "--limit",
         "-n",
         type=int,
-        default=300,
-        help="Number of emails to fetch and sync",
+        default=None,
+        help="Largest number of emails to fetch. Without it, everything in the import window is fetched",
     )
     parser.add_argument(
         "--wipe-only",
@@ -250,9 +264,9 @@ async def main():
                 "❌ No real Google Gmail OAuth credentials found in the database!\n"
                 "   To sync your real Gmail emails:\n"
                 "     1. Connect your Google account in the UI at http://localhost:3000/settings\n"
-                "     2. Run: python reset_and_sync.py --limit 300\n\n"
+                "     2. Run: python reset_and_sync.py\n\n"
                 "   To run a clean reset and sync with the 300 synthetic benchmark emails, use:\n"
-                "     python reset_and_sync.py --limit 300 --synthetic\n"
+                "     python reset_and_sync.py --synthetic\n"
             )
             sys.exit(1)
 
