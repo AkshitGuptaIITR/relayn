@@ -1,3 +1,5 @@
+import type { ChannelStats, MilestoneOutcome, OpportunitySource } from './planner'
+
 export type OpportunityType = 'application' | 'lead'
 
 export type OpportunityStatus =
@@ -26,6 +28,7 @@ export interface Contact {
   email: string
   role?: string | null
   linkedin_url?: string | null
+  is_excluded?: boolean
 }
 
 export interface ContactOpportunityRef {
@@ -60,6 +63,9 @@ export interface Milestone {
   scheduled_date?: string | null
   is_time_uncertain: boolean
   status: string
+  outcome?: MilestoneOutcome | null
+  outcome_notes?: string | null
+  is_from_calendar: boolean
 }
 
 export interface FollowUpTask {
@@ -101,6 +107,7 @@ export interface OpportunitySummary {
   status: OpportunityStatus
   salary_text?: string | null
   location?: string | null
+  source?: OpportunitySource | null
   last_activity_at: string
   pending_follow_ups_count: number
   upcoming_interviews_count: number
@@ -118,6 +125,9 @@ export interface OpportunityDetail {
   salary_text?: string | null
   location?: string | null
   notes?: string | null
+  source?: OpportunitySource | null
+  nudges_muted: boolean
+  snoozed_until?: string | null
   created_at: string
   updated_at: string
   contacts: Contact[]
@@ -134,6 +144,7 @@ export interface UpdateOpportunityPayload {
   location?: string
   salary_text?: string
   notes?: string
+  source?: OpportunitySource
   expected_version?: number
 }
 
@@ -299,4 +310,5 @@ export interface PipelineAnalytics {
   recent_activity: BriefingActivity[]
   sankey_nodes: SankeyNodeData[]
   sankey_links: SankeyLinkData[]
+  channels: ChannelStats[]
 }

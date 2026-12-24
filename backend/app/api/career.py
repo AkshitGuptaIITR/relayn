@@ -1,18 +1,15 @@
 import datetime
 import uuid
 from typing import Literal
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth.dependencies import require_authenticated_owner
-from app.core.config import settings
+from app.core.clock import resolve_owner_timezone
 from app.db.session import get_db_session
-from app.models.auth import InstallationState
 from app.models.career import (
-    Company,
     Contact,
     FollowUpTask,
     Milestone,
@@ -49,19 +46,21 @@ from app.schemas.career import (
     UpdateOpportunityRequest,
 )
 
+from app.schemas.planner import ChannelStatsDTO
+from app.services.channels import load_channel_stats
+
 router = APIRouter(prefix="/api/career", tags=["career"])
 
 
 async def _resolve_owner_today(db: AsyncSession, now: datetime.datetime) -> datetime.date:
     """Resolve today's calendar date in the owner's configured IANA timezone."""
-    tz_name = (
-        await db.execute(select(InstallationState.timezone).limit(1))
-    ).scalar_one_or_none() or settings.RELAYN_TIMEZONE
-    try:
-        tz = ZoneInfo(tz_name)
-    except ZoneInfoNotFoundError:
-        tz = datetime.timezone.utc
-    return now.astimezone(tz).date()
+    return now.astimezone(await resolve_owner_timezone(db)).date()
+
+
+def _milestone_order(milestone: Milestone) -> tuple[bool, str]:
+    """Oldest first, with undated entries at the end."""
+    when = milestone.scheduled_at or milestone.scheduled_date
+    return (when is None, when.isoformat() if when else milestone.title)
 
 
 def _is_upcoming_milestone(
@@ -91,10 +90,18 @@ async def list_opportunities(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Returns list of opportunities with company and latest activity."""
+    # The latest event, not the row's update time: an import touches every row on the same day
+    last_event_at = (
+        select(func.max(OpportunityEvent.occurred_at))
+        .where(OpportunityEvent.opportunity_id == Opportunity.id)
+        .correlate(Opportunity)
+        .scalar_subquery()
+    )
+    last_activity_at = func.coalesce(last_event_at, Opportunity.updated_at).label("last_activity_at")
     stmt = (
-        select(Opportunity)
+        select(Opportunity, last_activity_at)
         .options(selectinload(Opportunity.company), selectinload(Opportunity.follow_ups), selectinload(Opportunity.milestones))
-        .order_by(Opportunity.updated_at.desc())
+        .order_by(last_activity_at.desc())
     )
 
     if status_filter:
@@ -103,12 +110,11 @@ async def list_opportunities(
         stmt = stmt.where(Opportunity.opportunity_type == type_filter)
 
     result = await db.execute(stmt)
-    opps = result.scalars().all()
     now = datetime.datetime.now(datetime.timezone.utc)
     today = await _resolve_owner_today(db, now)
 
     summaries = []
-    for opp in opps:
+    for opp, active_at in result.all():
         pending_tasks = len([f for f in opp.follow_ups if f.status == "pending"])
         interviews = len(
             [
@@ -128,7 +134,8 @@ async def list_opportunities(
                 status=opp.status,
                 salary_text=opp.salary_text,
                 location=opp.location,
-                last_activity_at=opp.updated_at,
+                source=opp.source,
+                last_activity_at=active_at,
                 pending_follow_ups_count=pending_tasks,
                 upcoming_interviews_count=interviews,
             )
@@ -160,7 +167,7 @@ async def get_opportunity_detail(
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
 
-    contacts = [oc.contact for oc in opp.contacts if oc.contact]
+    contacts = [(oc.contact, oc.is_excluded) for oc in opp.contacts if oc.contact]
 
     seen_email_ids: set[uuid.UUID] = set()
     source_emails: list[SourceEmailDTO] = []
@@ -194,6 +201,9 @@ async def get_opportunity_detail(
         salary_text=opp.salary_text,
         location=opp.location,
         notes=opp.notes,
+        source=opp.source,
+        nudges_muted=opp.nudges_muted,
+        snoozed_until=opp.snoozed_until,
         created_at=opp.created_at,
         updated_at=opp.updated_at,
         contacts=[
@@ -203,8 +213,9 @@ async def get_opportunity_detail(
                 email=c.email,
                 role=c.role,
                 linkedin_url=c.linkedin_url,
+                is_excluded=is_excluded,
             )
-            for c in contacts
+            for c, is_excluded in contacts
         ],
         milestones=[
             MilestoneDTO(
@@ -219,8 +230,11 @@ async def get_opportunity_detail(
                 scheduled_date=m.scheduled_date,
                 is_time_uncertain=m.is_time_uncertain,
                 status=m.status,
+                outcome=m.outcome,
+                outcome_notes=m.outcome_notes,
+                is_from_calendar=m.calendar_event_id is not None,
             )
-            for m in opp.milestones
+            for m in sorted(opp.milestones, key=_milestone_order)
         ],
         follow_ups=[
             FollowUpTaskDTO(
@@ -284,6 +298,9 @@ async def update_opportunity(
     if payload.salary_text is not None and payload.salary_text != opp.salary_text:
         opp.salary_text = payload.salary_text.strip() or None
         changes.append("compensation updated")
+    if payload.source is not None and payload.source != opp.source:
+        opp.source = payload.source
+        changes.append("channel updated")
     if payload.notes is not None and payload.notes != opp.notes:
         opp.notes = payload.notes.strip() or None
         changes.append("notes updated")
@@ -379,7 +396,7 @@ async def list_follow_ups(
         stmt = stmt.where(FollowUpTask.status.in_(["completed", "dismissed"]))
 
     tasks = (await db.execute(stmt)).scalars().all()
-    today = datetime.datetime.now(datetime.timezone.utc).date()
+    today = await _resolve_owner_today(db, datetime.datetime.now(datetime.timezone.utc))
 
     items: list[FollowUpDirectoryItemDTO] = []
     for task in tasks:
@@ -546,7 +563,7 @@ async def resolve_review_proposal(
 
 
 STATUS_LABELS: list[tuple[str, str]] = [
-    ("lead", "Recruiter Lead"),
+    ("lead", "Lead"),
     ("applied", "Applied"),
     ("screening", "Screening"),
     ("assessment", "Assessment / OA"),
@@ -898,4 +915,5 @@ async def get_pipeline_analytics(
         recent_activity=activity_items[:6],
         sankey_nodes=sankey_nodes,
         sankey_links=sankey_links,
+        channels=[ChannelStatsDTO.model_validate(c) for c in await load_channel_stats(db)],
     )

@@ -7,34 +7,44 @@ import {
   Check,
   Edit3,
   ExternalLink,
+  GitMerge,
   Mail,
   MapPin,
+  Plus,
   RefreshCw,
+  Send,
   Video,
   X,
 } from 'lucide-react'
 import { useAuth } from '../../app/use-auth'
 import { apiClient } from '../../lib/api'
+import { useSettings } from '../../lib/use-settings'
 import {
   buildGmailThreadUrl,
+  dayInZone,
   formatDate,
   formatDateTime,
   formatNumber,
   sanitizeExternalUrl,
 } from '../../lib/format'
-import { queryKeys } from '../../lib/query-keys'
+import { queryKeys, refreshCareerData } from '../../lib/query-keys'
 import {
   ALL_STATUS_OPTIONS,
+  OUTCOME_META,
   ROUND_CATEGORY_META,
+  SOURCE_LABELS,
+  SOURCE_OPTIONS,
   STAGE_META,
   TYPE_LABELS,
 } from '../../lib/stage-meta'
 import type {
+  Milestone,
   OpportunityDetail,
   OpportunityStatus,
   OpportunityType,
   UpdateOpportunityPayload,
 } from '../../types/career'
+import type { OpportunitySource } from '../../types/planner'
 import { Alert } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
@@ -42,14 +52,25 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../..
 import { Input } from '../../components/ui/input'
 import { Select } from '../../components/ui/select'
 import { Skeleton } from '../../components/ui/skeleton'
+import { DraftDialog } from '../followups/draft-dialog'
+import {
+  AddContactDialog,
+  AddMilestoneDialog,
+  LogContactDialog,
+  MergeDialog,
+  OutcomeDialog,
+} from './opportunity-dialogs'
 
 interface Props {
   opportunityId: string
 }
 
+type OpenDialog = 'draft' | 'log' | 'merge' | 'milestone' | 'contact' | Milestone
+
 export function OpportunityDetailView({ opportunityId }: Props) {
   const queryClient = useQueryClient()
   const { auth } = useAuth()
+  const settings = useSettings()
   const timeZone = auth?.timezone || 'UTC'
 
   const [isEditing, setIsEditing] = useState(false)
@@ -59,6 +80,8 @@ export function OpportunityDetailView({ opportunityId }: Props) {
   const [editLocation, setEditLocation] = useState('')
   const [editSalary, setEditSalary] = useState('')
   const [editNotes, setEditNotes] = useState('')
+  const [editSource, setEditSource] = useState<OpportunitySource>('other')
+  const [dialog, setDialog] = useState<OpenDialog | null>(null)
 
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionSuccess, setActionSuccess] = useState<string | null>(null)
@@ -83,6 +106,7 @@ export function OpportunityDetailView({ opportunityId }: Props) {
     setEditLocation(opp.location ?? '')
     setEditSalary(opp.salary_text ?? '')
     setEditNotes(opp.notes ?? '')
+    setEditSource(opp.source ?? 'other')
     setActionError(null)
     setActionSuccess(null)
     setIsEditing(true)
@@ -96,9 +120,7 @@ export function OpportunityDetailView({ opportunityId }: Props) {
       }),
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.opportunity(opportunityId), updated)
-      void queryClient.invalidateQueries({ queryKey: queryKeys.opportunities })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.analyticsFunnel })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.contacts })
+      void refreshCareerData(queryClient)
       setIsEditing(false)
       setActionError(null)
       setActionSuccess('Opportunity updated and logged to timeline.')
@@ -122,10 +144,7 @@ export function OpportunityDetailView({ opportunityId }: Props) {
       setResolvingTaskKey(`${taskId}:${action}`)
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.opportunity(opportunityId) })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.opportunities })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.analyticsFunnel })
-      void queryClient.invalidateQueries({ queryKey: queryKeys.followUps })
+      void refreshCareerData(queryClient)
     },
     onError: (err) => {
       setActionError(err instanceof Error ? err.message : 'Unable to update follow-up task.')
@@ -133,6 +152,23 @@ export function OpportunityDetailView({ opportunityId }: Props) {
     onSettled: () => {
       setResolvingTaskKey(null)
     },
+  })
+
+  const muteMutation = useMutation({
+    mutationFn: (muted: boolean) =>
+      apiClient(`/api/nudges/${opportunityId}/mute`, { method: 'POST', body: JSON.stringify({ muted }) }),
+    onSuccess: () => refreshCareerData(queryClient),
+    onError: (err) => setActionError(err.message),
+  })
+
+  const excludeContactMutation = useMutation({
+    mutationFn: ({ contactId, isExcluded }: { contactId: string; isExcluded: boolean }) =>
+      apiClient(`/api/career/opportunities/${opportunityId}/contacts/${contactId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_excluded: isExcluded }),
+      }),
+    onSuccess: () => refreshCareerData(queryClient),
+    onError: (err) => setActionError(err.message),
   })
 
   const handleSaveEdit = (e: FormEvent) => {
@@ -149,6 +185,7 @@ export function OpportunityDetailView({ opportunityId }: Props) {
       location: editLocation,
       salary_text: editSalary,
       notes: editNotes,
+      source: editSource,
       expected_version: opp.record_version,
     })
   }
@@ -202,6 +239,8 @@ export function OpportunityDetailView({ opportunityId }: Props) {
   }
 
   const stageMeta = STAGE_META[opp.status] ?? { label: opp.status, variant: 'neutral' as const }
+  const isOpen = !['rejected', 'withdrawn'].includes(opp.status)
+  const isSnoozed = Boolean(opp.snoozed_until && opp.snoozed_until > new Date().toISOString().slice(0, 10))
   const interviewRounds = opp.milestones.filter((m) => m.milestone_type === 'interview')
   const assessmentsAndDeadlines = opp.milestones.filter((m) => m.milestone_type !== 'interview')
 
@@ -220,7 +259,7 @@ export function OpportunityDetailView({ opportunityId }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={opp.provenance === 'manual' ? 'primary' : 'neutral'}>
             {opp.provenance === 'manual'
-              ? 'Manually edited'
+              ? 'Edited by hand'
               : opp.provenance === 'confirmed'
               ? 'Confirmed'
               : 'Auto-extracted'}
@@ -238,6 +277,22 @@ export function OpportunityDetailView({ opportunityId }: Props) {
               Edit
             </Button>
           )}
+          <Button
+            variant="secondary"
+            size="sm"
+            leftIcon={<GitMerge className="h-3.5 w-3.5" />}
+            onClick={() => setDialog('merge')}
+          >
+            Merge
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setDialog('log')}>
+            Log contact
+          </Button>
+          {isOpen && (
+            <Button size="sm" leftIcon={<Send className="h-3.5 w-3.5" />} onClick={() => setDialog('draft')}>
+              Draft an email
+            </Button>
+          )}
         </div>
       </div>
 
@@ -249,6 +304,28 @@ export function OpportunityDetailView({ opportunityId }: Props) {
       {actionSuccess && (
         <Alert variant="success" onDismiss={() => setActionSuccess(null)}>
           {actionSuccess}
+        </Alert>
+      )}
+
+      {isOpen && (opp.nudges_muted || isSnoozed) && (
+        <Alert
+          variant="info"
+          action={
+            opp.nudges_muted ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                isLoading={muteMutation.isPending}
+                onClick={() => muteMutation.mutate(false)}
+              >
+                Turn on
+              </Button>
+            ) : undefined
+          }
+        >
+          {opp.nudges_muted
+            ? 'Follow-up reminders are off for this opportunity.'
+            : `Follow-up reminders are paused until ${formatDate(opp.snoozed_until, timeZone)}.`}
         </Alert>
       )}
 
@@ -267,6 +344,12 @@ export function OpportunityDetailView({ opportunityId }: Props) {
                 )}
                 <span aria-hidden="true">·</span>
                 <span>{TYPE_LABELS[opp.opportunity_type] ?? opp.opportunity_type}</span>
+                {opp.source && opp.source !== 'other' && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>{SOURCE_LABELS[opp.source]}</span>
+                  </>
+                )}
               </div>
 
               <h1 className="text-2xl font-semibold tracking-tight text-ink text-balance">
@@ -317,8 +400,14 @@ export function OpportunityDetailView({ opportunityId }: Props) {
                   onChange={(e) => setEditType(e.target.value as OpportunityType)}
                   options={[
                     { value: 'application', label: 'Application' },
-                    { value: 'lead', label: 'Recruiter Lead' },
+                    { value: 'lead', label: 'Lead' },
                   ]}
+                />
+                <Select
+                  label="How it started"
+                  value={editSource}
+                  onChange={(e) => setEditSource(e.target.value as OpportunitySource)}
+                  options={SOURCE_OPTIONS}
                 />
                 <Input
                   label="Location"
@@ -384,9 +473,19 @@ export function OpportunityDetailView({ opportunityId }: Props) {
                   Structured software engineering loops, prep guidance, and links.
                 </CardDescription>
               </div>
-              <Badge variant={interviewRounds.length > 0 ? 'interview' : 'neutral'} dot>
-                {formatNumber(interviewRounds.length)} round{interviewRounds.length === 1 ? '' : 's'}
-              </Badge>
+              <div className="flex shrink-0 items-center gap-2">
+                <Badge variant={interviewRounds.length > 0 ? 'interview' : 'neutral'} dot>
+                  {formatNumber(interviewRounds.length)} round{interviewRounds.length === 1 ? '' : 's'}
+                </Badge>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leftIcon={<Plus className="h-3.5 w-3.5" />}
+                  onClick={() => setDialog('milestone')}
+                >
+                  Add
+                </Button>
+              </div>
             </CardHeader>
             <CardContent className="space-y-4">
               {interviewRounds.length === 0 ? (
@@ -395,7 +494,17 @@ export function OpportunityDetailView({ opportunityId }: Props) {
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {interviewRounds.map((round) => {
+                  {interviewRounds.map((round, index) => {
+                    const today = dayInZone(new Date(), timeZone)
+                    const hasStarted = round.scheduled_at
+                      ? new Date(round.scheduled_at) <= new Date()
+                      : round.scheduled_date
+                      ? round.scheduled_date <= today
+                      : round.status === 'completed'
+                    // Without a time, the interview can still be ahead for the whole day
+                    const canJoin = round.scheduled_at || !round.scheduled_date
+                      ? !hasStarted
+                      : round.scheduled_date >= today
                     const catMeta = round.round_category
                       ? ROUND_CATEGORY_META[round.round_category]
                       : null
@@ -415,13 +524,22 @@ export function OpportunityDetailView({ opportunityId }: Props) {
                           <div className="space-y-1.5">
                             <div className="flex items-center gap-2">
                               <span className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface text-xs font-semibold text-ink tabular-nums">
-                                {round.round_number || 1}
+                                {round.round_number || index + 1}
                               </span>
                               <h3 className="text-sm font-semibold text-ink">{round.title}</h3>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
                               {catMeta && (
                                 <Badge variant={catMeta.variant}>{catMeta.label}</Badge>
+                              )}
+                              {round.is_from_calendar && <Badge variant="neutral">On your calendar</Badge>}
+                              {round.status === 'cancelled' && !round.outcome && (
+                                <Badge variant="neutral">Cancelled</Badge>
+                              )}
+                              {round.outcome && (
+                                <Badge variant={OUTCOME_META[round.outcome].variant}>
+                                  {OUTCOME_META[round.outcome].label}
+                                </Badge>
                               )}
                               {round.is_time_uncertain && (
                                 <Badge variant="warning">Time pending</Badge>
@@ -444,7 +562,20 @@ export function OpportunityDetailView({ opportunityId }: Props) {
                           </div>
                         )}
 
-                        {safeMeetingUrl && (
+                        {round.outcome_notes && (
+                          <div className="whitespace-pre-line rounded-lg border border-border bg-surface px-3 py-2.5 text-xs text-ink-secondary leading-relaxed">
+                            <span className="font-semibold text-ink">Your notes: </span>
+                            {round.outcome_notes}
+                          </div>
+                        )}
+
+                        {hasStarted && round.status !== 'cancelled' && (
+                          <Button variant="secondary" size="sm" onClick={() => setDialog(round)}>
+                            {round.outcome ? 'Edit notes' : 'How did it go?'}
+                          </Button>
+                        )}
+
+                        {safeMeetingUrl && canJoin && round.status === 'pending' && (
                           <div>
                             <a
                               href={safeMeetingUrl}
@@ -480,8 +611,13 @@ export function OpportunityDetailView({ opportunityId }: Props) {
                           className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
                         >
                           <span className="text-ink">{a.title}</span>
-                          <span className="text-xs font-medium text-warning tabular-nums shrink-0">
-                            {deadlineLabel}
+                          <span className="flex shrink-0 items-center gap-2 text-xs font-medium tabular-nums">
+                            <span className={a.outcome ? 'text-ink-muted' : 'text-warning'}>{deadlineLabel}</span>
+                            {a.outcome && (
+                              <Badge variant={OUTCOME_META[a.outcome].variant}>
+                                {OUTCOME_META[a.outcome].label}
+                              </Badge>
+                            )}
                           </span>
                         </li>
                       )
@@ -508,7 +644,7 @@ export function OpportunityDetailView({ opportunityId }: Props) {
               ) : (
                 <ul className="divide-y divide-border">
                   {opp.source_emails.map((email) => {
-                    const gmailUrl = buildGmailThreadUrl(email.gmail_thread_id)
+                    const gmailUrl = buildGmailThreadUrl(email.gmail_thread_id, settings?.mailbox_email)
                     return (
                       <li key={email.id} className="p-5 space-y-2.5">
                         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -642,9 +778,19 @@ export function OpportunityDetailView({ opportunityId }: Props) {
 
           {/* Contacts */}
           <Card>
-            <CardHeader>
-              <CardTitle>Contacts</CardTitle>
-              <CardDescription>Recruiters and hiring team members linked here.</CardDescription>
+            <CardHeader className="flex-row items-start justify-between">
+              <div>
+                <CardTitle>Contacts</CardTitle>
+                <CardDescription>Follow-ups go to the person who wrote last.</CardDescription>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<Plus className="h-3.5 w-3.5" />}
+                onClick={() => setDialog('contact')}
+              >
+                Add
+              </Button>
             </CardHeader>
             <CardContent className="p-0">
               {opp.contacts.length === 0 ? (
@@ -658,7 +804,13 @@ export function OpportunityDetailView({ opportunityId }: Props) {
                     return (
                       <li key={contact.id} className="flex items-start justify-between gap-3 p-4">
                         <div className="min-w-0 space-y-1">
-                          <div className="text-sm font-medium text-ink">{contact.name}</div>
+                          <div
+                            className={`text-sm font-medium ${
+                              contact.is_excluded ? 'text-ink-muted line-through' : 'text-ink'
+                            }`}
+                          >
+                            {contact.name}
+                          </div>
                           <a
                             href={`mailto:${contact.email}`}
                             className="block truncate text-xs text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
@@ -677,7 +829,22 @@ export function OpportunityDetailView({ opportunityId }: Props) {
                             </a>
                           )}
                         </div>
-                        <Badge variant="neutral">{contact.role || 'Recruiter'}</Badge>
+                        <div className="flex shrink-0 flex-col items-end gap-1.5">
+                          {contact.role && <Badge variant="neutral">{contact.role.replace(/_/g, ' ')}</Badge>}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={excludeContactMutation.isPending}
+                            onClick={() =>
+                              excludeContactMutation.mutate({
+                                contactId: contact.id,
+                                isExcluded: !contact.is_excluded,
+                              })
+                            }
+                          >
+                            {contact.is_excluded ? 'Use again' : 'Wrong person'}
+                          </Button>
+                        </div>
                       </li>
                     )
                   })}
@@ -700,7 +867,7 @@ export function OpportunityDetailView({ opportunityId }: Props) {
               ) : (
                 <ol className="space-y-4 border-l border-border pl-4">
                   {opp.events.map((event) => {
-                    const gmailUrl = buildGmailThreadUrl(event.gmail_thread_id)
+                    const gmailUrl = buildGmailThreadUrl(event.gmail_thread_id, settings?.mailbox_email)
                     return (
                       <li key={event.id} className="relative space-y-1">
                         <span
@@ -738,6 +905,25 @@ export function OpportunityDetailView({ opportunityId }: Props) {
           </Card>
         </div>
       </div>
+
+      {dialog === 'draft' && (
+        <DraftDialog target={{ opportunityId, title: `Email to ${opp.company_name}` }} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'log' && <LogContactDialog opportunityId={opportunityId} onClose={() => setDialog(null)} />}
+      {dialog === 'merge' && (
+        <MergeDialog opportunityId={opportunityId} companyName={opp.company_name} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'milestone' && <AddMilestoneDialog opportunityId={opportunityId} onClose={() => setDialog(null)} />}
+      {dialog === 'contact' && <AddContactDialog opportunityId={opportunityId} onClose={() => setDialog(null)} />}
+      {dialog && typeof dialog === 'object' && (
+        <OutcomeDialog
+          milestoneId={dialog.id}
+          title={dialog.title}
+          outcome={dialog.outcome}
+          notes={dialog.outcome_notes}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </div>
   )
 }

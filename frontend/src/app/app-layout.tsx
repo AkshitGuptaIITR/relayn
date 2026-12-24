@@ -3,12 +3,12 @@ import { Link, NavLink, Outlet } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   Briefcase,
-  CheckSquare,
+  CalendarCheck2,
   FileCheck2,
-  LayoutDashboard,
   LogOut,
   Mail,
   Menu,
+  Send,
   Settings,
   Users,
   X,
@@ -26,7 +26,7 @@ import { useAuth } from './use-auth'
 interface NavItem {
   name: string
   path: string
-  icon: typeof LayoutDashboard
+  icon: typeof CalendarCheck2
   end?: boolean
   badgeCount?: number
 }
@@ -90,7 +90,7 @@ export function AppLayout() {
         }
 
   const navItems: NavItem[] = [
-    { name: 'Overview', path: '/', icon: LayoutDashboard, end: true },
+    { name: 'Today', path: '/', icon: CalendarCheck2, end: true },
     { name: 'Opportunities', path: '/opportunities', icon: Briefcase },
     {
       name: 'Review Queue',
@@ -98,7 +98,7 @@ export function AppLayout() {
       icon: FileCheck2,
       badgeCount: pendingReviewsCount,
     },
-    { name: 'Follow-ups', path: '/follow-ups', icon: CheckSquare },
+    { name: 'Follow-ups', path: '/follow-ups', icon: Send },
     { name: 'Contacts', path: '/contacts', icon: Users },
     { name: 'Settings', path: '/settings', icon: Settings },
   ]
@@ -159,11 +159,11 @@ export function AppLayout() {
             />
             <span className="truncate">{syncMeta.label}</span>
           </span>
-          <span className="text-ink-muted shrink-0 tabular-nums">{timeZone}</span>
         </div>
         <p className="truncate text-xs text-ink-muted" title={mailboxLabel}>
           {mailboxLabel}
         </p>
+        <p className="truncate text-xs text-ink-muted">Times in {timeZone.replace(/_/g, ' ')}</p>
       </div>
 
       <button

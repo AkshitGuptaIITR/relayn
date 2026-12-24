@@ -1,4 +1,4 @@
-import asyncio
+import datetime
 import pytest
 from app.db.session import async_session_factory
 from app.jobs.dispatcher import JobDispatcher
@@ -51,7 +51,7 @@ async def test_worker_claim_execute_and_complete():
 
 
 @pytest.mark.asyncio
-async def test_worker_failure_and_retry():
+async def test_worker_failure_and_retry(empty_db):
     dispatcher = JobDispatcher()
     mock_failing_handler = MockHandler(should_fail=True)
     dispatcher.register("failing_job", mock_failing_handler)
@@ -75,6 +75,13 @@ async def test_worker_failure_and_retry():
         assert job_db.status == "queued"
         assert job_db.attempts == 1
         assert "Handler failed on purpose" in job_db.last_error
+        assert job_db.run_after > datetime.datetime.now(datetime.timezone.utc)
+
+    # The job waits before the next attempt
+    assert await worker._claim_and_execute_one() is False
+    async with async_session_factory() as session:
+        (await session.get(Job, job_id)).run_after = None
+        await session.commit()
 
     # Attempt 2 -> fails, transitions to 'failed' because attempts (2) >= max_attempts (2)
     await worker._claim_and_execute_one()

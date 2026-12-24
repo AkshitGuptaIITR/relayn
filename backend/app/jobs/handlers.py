@@ -1,6 +1,7 @@
 import logging
 import uuid
 from typing import Any
+from app.services.calendar_sync import CalendarSyncService
 from app.services.pipeline import CareerPipelineService
 from app.services.sync import MailboxSyncService
 
@@ -16,7 +17,19 @@ class SyncMailboxHandler:
     async def handle(self, payload: dict[str, Any]) -> None:
         trigger = payload.get("trigger", "scheduled")
         logger.info("Executing sync_mailbox job (trigger=%s)", trigger)
-        await self.sync_service.sync_mailbox(trigger=trigger, drain_on_resync=True)
+        # Drain every page, on the first import as well, so no job mail is left behind.
+        await self.sync_service.sync_mailbox(trigger=trigger, drain_all=True)
+
+
+class SyncCalendarHandler:
+    """Handler for 'sync_calendar' jobs."""
+
+    def __init__(self, calendar_service: CalendarSyncService | None = None):
+        self.calendar_service = calendar_service or CalendarSyncService()
+
+    async def handle(self, payload: dict[str, Any]) -> None:
+        logger.info("Executing sync_calendar job (trigger=%s)", payload.get("trigger", "scheduled"))
+        await self.calendar_service.sync_calendar()
 
 
 class ProcessEmailHandler:

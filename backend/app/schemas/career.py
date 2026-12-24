@@ -2,6 +2,7 @@ import datetime
 import uuid
 from typing import Literal
 from pydantic import BaseModel, Field
+from app.schemas.planner import ChannelStatsDTO
 
 
 class ContactDTO(BaseModel):
@@ -10,6 +11,7 @@ class ContactDTO(BaseModel):
     email: str
     role: str | None = None
     linkedin_url: str | None = None
+    is_excluded: bool = False
 
 
 class ContactOpportunityRefDTO(BaseModel):
@@ -44,6 +46,9 @@ class MilestoneDTO(BaseModel):
     scheduled_date: datetime.date | None = None
     is_time_uncertain: bool = False
     status: str
+    outcome: str | None = None
+    outcome_notes: str | None = None
+    is_from_calendar: bool = False
 
 
 class FollowUpTaskDTO(BaseModel):
@@ -85,6 +90,7 @@ class OpportunitySummaryDTO(BaseModel):
     status: str
     salary_text: str | None = None
     location: str | None = None
+    source: str | None = None
     last_activity_at: datetime.datetime
     pending_follow_ups_count: int = 0
     upcoming_interviews_count: int = 0
@@ -102,6 +108,9 @@ class OpportunityDetailDTO(BaseModel):
     salary_text: str | None = None
     location: str | None = None
     notes: str | None = None
+    source: str | None = None
+    nudges_muted: bool = False
+    snoozed_until: datetime.date | None = None
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
@@ -124,6 +133,17 @@ OpportunityStatusLiteral = Literal[
 ]
 
 
+OpportunitySourceLiteral = Literal[
+    "cold_email",
+    "linkedin",
+    "company_site",
+    "job_board",
+    "recruiter",
+    "referral",
+    "other",
+]
+
+
 class UpdateOpportunityRequest(BaseModel):
     status: OpportunityStatusLiteral | None = None
     role_title: str | None = Field(default=None, min_length=1, max_length=255)
@@ -131,6 +151,7 @@ class UpdateOpportunityRequest(BaseModel):
     location: str | None = Field(default=None, max_length=128)
     salary_text: str | None = Field(default=None, max_length=128)
     notes: str | None = None
+    source: OpportunitySourceLiteral | None = None
     expected_version: int | None = None
 
 
@@ -296,3 +317,4 @@ class PipelineAnalyticsDTO(BaseModel):
     recent_activity: list[BriefingActivityDTO]
     sankey_nodes: list[SankeyNodeDTO] = []
     sankey_links: list[SankeyLinkDTO] = []
+    channels: list[ChannelStatsDTO] = []

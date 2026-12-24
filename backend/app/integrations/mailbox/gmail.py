@@ -1,35 +1,85 @@
+import asyncio
 import base64
 import datetime
 import logging
 import time
 from typing import Any
-from google.auth.transport.requests import Request as GoogleAuthRequest
-from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import build
 from app.auth.google_oauth import GoogleOAuthService
+from app.core.config import settings
+from app.integrations.google_client import build_google_service
 from app.integrations.mailbox.gateway import IngestedMessage, SyncResult
+from app.services.html_text import html_to_text
+from app.services.senders import ASSESSMENT_DOMAINS, ATS_DOMAINS, LINKEDIN_PEOPLE, split_addresses
 
 logger = logging.getLogger("relayn.gmail_gateway")
 
 SKIPPED_GMAIL_LABELS = {"DRAFT", "SPAM", "TRASH"}
 
-# Production-grade software engineering career search query
-# Combines ATS domains, candidate lifecycle keywords, outbound outreach in Sent, and excludes ecommerce/order receipts
+# Subjects that appear in real application, interview and assessment mail
+_CAREER_SUBJECTS = (
+    "interview",
+    "application",
+    "applying",
+    "applied",
+    "candidacy",
+    "candidate",
+    "shortlisted",
+    "assessment",
+    "assignment",
+    "screening",
+    "hiring",
+    "recruiter",
+    "recruiting",
+    "recruitment",
+    '"coding challenge"',
+    '"take home"',
+    '"next steps"',
+    '"next step"',
+    '"moving forward"',
+    '"job offer"',
+    '"offer letter"',
+    '"offer of employment"',
+    '"let\'s connect"',
+    '"intro call"',
+    '"your profile"',
+    "referred",
+    "role",
+    "opportunity",
+    "opening",
+)
+
+# People reply on LinkedIn through these addresses; every other LinkedIn sender is an alert
+_LINKEDIN_CAREER = (*LINKEDIN_PEOPLE, "jobs-noreply@linkedin.com")
+
+_SENT_KEYWORDS = (
+    "resume",
+    "CV",
+    '"applying for"',
+    '"application for"',
+    '"software engineer"',
+    '"ai engineer"',
+    '"backend engineer"',
+    '"reaching out"',
+    '"interested in"',
+    '"open role"',
+    "opportunity",
+    "interview",
+    "assignment",
+    '"follow up"',
+    '"following up"',
+    '"checking in"',
+)
+
+# Finds career mail for the first import. It is broad on purpose: a missed interview costs more than an
+# extra email to classify, and alerts are filed later without an AI call (see app/services/senders.py).
 SWE_CAREER_GMAIL_QUERY = (
-    '('
-    'from:(*@*.greenhouse-mail.io OR *@*.lever.co OR *@*.ashbyhq.com '
-    'OR *@*.smartrecruiters.com OR *@*.myworkday.com OR *@*.jobvite.com '
-    'OR *@*.icims.com OR *@*.bamboohr.com OR *@*.rippling-ats.com) '
-    'OR '
-    'subject:(interview OR "application received" OR "application submitted" '
-    'OR "your application" OR "next steps" OR "coding challenge" OR "technical assessment" '
-    'OR "offer of employment" OR "moving forward" OR "not moving forward" '
-    'OR "let\'s connect" OR "hiring team" OR "recruiting team" OR "candidacy") '
-    'OR '
-    '(in:sent newer_than:6m (resume OR CV OR "applying for" OR "application for" '
-    'OR "software engineer" OR "reaching out" OR "interested in" OR "open role" OR "opportunity"))'
-    ') '
-    '-in:drafts '
+    "("
+    f"from:({' OR '.join(ATS_DOMAINS + ASSESSMENT_DOMAINS + ('calendly.com', 'cal.com') + _LINKEDIN_CAREER)}) "
+    f"OR subject:({' OR '.join(_CAREER_SUBJECTS)}) "
+    f"OR (in:sent ({' OR '.join(_SENT_KEYWORDS)}))"
+    ") "
+    "-in:drafts "
+    "-from:(jobalerts-noreply@linkedin.com OR donotreply@jobalert.indeed.com OR noreply@glassdoor.com) "
     '-subject:("order confirmation" OR "has shipped" OR "your receipt" '
     'OR "credit card" OR "statement is ready" OR "password reset")'
 )
@@ -39,7 +89,7 @@ class GmailGateway:
     """
     Live Gmail API gateway:
     - Decrypts refresh tokens and uses Google Credentials with auto-refresh
-    - Executes initial bounded query search across 12-month lookback
+    - Executes the first import as a query search bounded by RELAYN_IMPORT_LOOKBACK_DAYS
     - Executes incremental synchronization using history.list
     - Extracts headers, plain text, and HTML-to-plain sanitized bodies
     """
@@ -53,20 +103,7 @@ class GmailGateway:
         if self._service:
             return self._service
 
-        creds_data = self.oauth_service.decrypt_credentials(self.encrypted_credentials)
-        credentials = Credentials(
-            token=creds_data.get("access_token"),
-            refresh_token=creds_data.get("refresh_token"),
-            token_uri=creds_data.get("token_uri", "https://oauth2.googleapis.com/token"),
-            client_id=creds_data.get("client_id"),
-            client_secret=creds_data.get("client_secret"),
-        )
-
-        # Refresh token if expired
-        if credentials.expired and credentials.refresh_token:
-            credentials.refresh(GoogleAuthRequest())
-
-        self._service = build("gmail", "v1", credentials=credentials, cache_discovery=False)
+        self._service = build_google_service(self.encrypted_credentials, self.oauth_service, "gmail", "v1")
         return self._service
 
     async def fetch_messages(
@@ -76,6 +113,24 @@ class GmailGateway:
         query_override: str | None = None,
         fallback_after_date: datetime.date | None = None,
         page_token: str | None = None,
+    ) -> SyncResult:
+        """Fetch one batch. The Google client blocks, so it runs in a thread to keep heartbeats alive."""
+        return await asyncio.to_thread(
+            self._fetch_messages_blocking,
+            after_history_id,
+            limit,
+            query_override,
+            fallback_after_date,
+            page_token,
+        )
+
+    def _fetch_messages_blocking(
+        self,
+        after_history_id: str | None,
+        limit: int,
+        query_override: str | None,
+        fallback_after_date: datetime.date | None,
+        page_token: str | None,
     ) -> SyncResult:
         service = self._get_service()
 
@@ -157,7 +212,8 @@ class GmailGateway:
             gmail_after = (fallback_after_date - datetime.timedelta(days=1)).strftime("%Y/%m/%d")
             search_query = f"({SWE_CAREER_GMAIL_QUERY}) after:{gmail_after}"
         else:
-            search_query = SWE_CAREER_GMAIL_QUERY
+            first_day = datetime.date.today() - datetime.timedelta(days=settings.RELAYN_IMPORT_LOOKBACK_DAYS)
+            search_query = f"({SWE_CAREER_GMAIL_QUERY}) after:{first_day.strftime('%Y/%m/%d')}"
 
         msg_stubs = []
         current_page_token = page_token
@@ -232,8 +288,7 @@ class GmailGateway:
                 }
 
                 sender = headers.get("from", "unknown@sender.com")
-                to_header = headers.get("to", "")
-                recipients = [r.strip() for r in to_header.split(",") if r.strip()]
+                recipients = split_addresses(headers.get("to"), headers.get("cc"))
                 subject = headers.get("subject", "")
                 
                 # Internal date timestamp (ms to UTC datetime)
@@ -243,7 +298,7 @@ class GmailGateway:
                 ) if internal_date_ms else datetime.datetime.now(datetime.timezone.utc)
 
                 snippet = full_msg.get("snippet", "")
-                body_plain = self._extract_plain_text(full_msg.get("payload", {})) or snippet
+                body_plain = self._extract_body(full_msg.get("payload", {})) or snippet
                 label_ids = full_msg.get("labelIds", [])
                 if set(label_ids) & SKIPPED_GMAIL_LABELS:
                     logger.debug("Skipping Gmail message %s with excluded labels %s", message_id, label_ids)
@@ -270,26 +325,34 @@ class GmailGateway:
                     # Deleted emails and discarded/sent Gmail drafts appear in history.list but 404 on messages.get
                     logger.info("Skipping Gmail message %s: no longer exists in mailbox (404 notFound).", message_id)
                     return None
-                if ("rateLimitExceeded" in err_str or "403" in err_str or "429" in err_str) and attempt < max_retries - 1:
+                # Without an HTTP status it is a network problem
+                is_temporary = "rateLimitExceeded" in err_str or status_code in (None, 403, 429, 500, 502, 503, 504)
+                if is_temporary and attempt < max_retries - 1:
                     backoff = 6 * (attempt + 1)
-                    logger.warning("Gmail rate limit encountered on message %s; sleeping %ds before retry...", message_id, backoff)
+                    logger.warning("Could not fetch Gmail message %s yet; waiting %ds before retry...", message_id, backoff)
                     time.sleep(backoff)
+                elif is_temporary:
+                    # Skipping the message would lose it for good; a failed sync runs again
+                    raise
                 else:
                     logger.error("Failed to fetch Gmail message %s: %s", message_id, e)
                     return None
 
-    def _extract_plain_text(self, payload: dict) -> str:
-        """Extracts and base64-decodes plain text from multipart email payload."""
-        mime_type = payload.get("mimeType", "")
-        parts = payload.get("parts", [])
+    def _extract_body(self, payload: dict) -> str:
+        """Return the plain-text body, converting the HTML part when there is no usable text part."""
+        plain = self._find_part(payload, "text/plain").strip()
+        if plain and not plain.lstrip().lower().startswith(("<!doctype", "<html")):
+            return plain
+        return html_to_text(self._find_part(payload, "text/html") or plain)
 
-        if mime_type == "text/plain" and "data" in payload.get("body", {}):
-            data = payload["body"]["data"]
-            return base64.urlsafe_b64decode(data.encode("ascii")).decode("utf-8", errors="replace")
-
-        for part in parts:
-            extracted = self._extract_plain_text(part)
-            if extracted:
-                return extracted
-
+    def _find_part(self, payload: dict, mime_type: str) -> str:
+        """Depth-first search for the first non-empty, non-attachment part of the given type."""
+        if payload.get("mimeType") == mime_type and not payload.get("filename"):
+            data = payload.get("body", {}).get("data")
+            if data:
+                return base64.urlsafe_b64decode(data.encode("ascii")).decode("utf-8", errors="replace")
+        for part in payload.get("parts", []) or []:
+            found = self._find_part(part, mime_type)
+            if found.strip():
+                return found
         return ""

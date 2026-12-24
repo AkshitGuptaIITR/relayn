@@ -13,6 +13,8 @@ from app.models.auth import OAuthSessionState
 from app.models.mailbox import MailboxAccount
 
 GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+# Optional: lets the Today page show interviews from the calendar. Read-only, like the Gmail scope.
+CALENDAR_READONLY_SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly"
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
@@ -21,7 +23,7 @@ class GoogleOAuthService:
     """
     Handles Google OAuth 2.0 Web Client Authorization with PKCE & CSRF protection:
     - Generates cryptographically random state tokens & PKCE code verifiers
-    - Builds authorization redirect URLs strictly requesting gmail.readonly
+    - Builds authorization redirect URLs requesting only read-only scopes (Gmail, and Calendar when asked)
     - Exchanges authorization code for refresh tokens
     - Encrypts stored credentials using AES-256-GCM
     """
@@ -32,7 +34,7 @@ class GoogleOAuthService:
             raise ValueError("RELAYN_SESSION_SECRET is required to encrypt Google OAuth tokens")
         self.aesgcm = AESGCM(bytes.fromhex(settings.RELAYN_SESSION_SECRET))
 
-    async def create_authorization_url(self, redirect_uri: str) -> str:
+    async def create_authorization_url(self, redirect_uri: str, include_calendar: bool = False) -> str:
         """
         Creates PKCE code_verifier, code_challenge, and state token.
         Persists state in oauth_session_states for single-use verification.
@@ -61,12 +63,14 @@ class GoogleOAuthService:
         self.db.add(oauth_state)
         await self.db.commit()
 
+        scopes = [GMAIL_READONLY_SCOPE] + ([CALENDAR_READONLY_SCOPE] if include_calendar else [])
+
         # 4. Construct Google authorization URL
         params = {
             "client_id": settings.GOOGLE_CLIENT_ID,
             "redirect_uri": redirect_uri,
             "response_type": "code",
-            "scope": GMAIL_READONLY_SCOPE,
+            "scope": " ".join(scopes),
             "access_type": "offline",  # Requests refresh_token
             "prompt": "consent",        # Forces consent screen to ensure refresh_token is returned
             "state": state_token,

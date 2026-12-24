@@ -37,6 +37,10 @@ class MailboxAccount(Base, TimestampMixin):
     last_synced_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # Calendar sync state (separate from mail so one failing never hides the other)
+    calendar_synced_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    calendar_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     # Generation counter: incremented on disconnect/purge to fence out in-flight jobs
     generation: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 

@@ -12,6 +12,7 @@ from app.models.career import (
 )
 from app.models.jobs import Job
 from app.models.mailbox import EmailMessage, MailboxAccount
+from app.models.planner import BriefActionState, CalendarEvent
 
 __all__ = [
     "Base",
@@ -29,4 +30,6 @@ __all__ = [
     "FollowUpTask",
     "ReviewProposal",
     "Job",
+    "CalendarEvent",
+    "BriefActionState",
 ]

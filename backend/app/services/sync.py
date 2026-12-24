@@ -3,7 +3,9 @@ from email.utils import parseaddr
 import inspect
 import logging
 from typing import Any
-from sqlalchemy import func, select
+import uuid
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.google_oauth import GoogleOAuthService
 from app.db.session import async_session_factory
@@ -11,10 +13,34 @@ from app.integrations.mailbox.gateway import SyncResult
 from app.integrations.mailbox.gmail import GmailGateway
 from app.integrations.mailbox.synthetic import SyntheticMailboxGateway
 from app.jobs.repository import JobRepository
-from app.models.auth import InstallationState
 from app.models.mailbox import EmailMessage, MailboxAccount
 
 logger = logging.getLogger("relayn.sync")
+
+# With the retry delays in JobRepository, this keeps an email waiting through several hours of AI downtime
+PROCESS_EMAIL_MAX_ATTEMPTS = 10
+
+
+DEMO_MAILBOX_ADDRESS = "demo.owner@relayn.local"
+
+
+def is_disconnected(mailbox: MailboxAccount) -> bool:
+    """True when a real Google account was connected before but its sign-in has been removed."""
+    return not mailbox.encrypted_credentials and mailbox.email_address != DEMO_MAILBOX_ADDRESS
+
+
+def describe_google_error(error: Exception) -> str:
+    """Turn the common Google sign-in failures into something the owner can act on."""
+    text = str(error)
+    lowered = text.lower()
+    if "invalid_grant" in lowered or "token has been expired or revoked" in lowered:
+        return (
+            "Google sign-in has expired. Open Settings and reconnect your account. "
+            "(Google ends sign-ins after 7 days while your OAuth app is in testing mode.)"
+        )
+    if "insufficient" in lowered and "scope" in lowered:
+        return "Google did not grant this permission. Open Settings and reconnect your account."
+    return text
 
 
 async def _fetch_gateway_batch(
@@ -83,11 +109,16 @@ class MailboxSyncService:
 
             if not mailbox:
                 mailbox = MailboxAccount(
-                    email_address="demo.owner@relayn.local",
+                    email_address=DEMO_MAILBOX_ADDRESS,
                     sync_status="idle",
                 )
                 session.add(mailbox)
                 await session.flush()
+
+            if self._custom_gateway is None and is_disconnected(mailbox):
+                # Never mix the bundled sample emails into a real owner's records
+                logger.info("Gmail is disconnected; skipping mailbox sync.")
+                return 0
 
             mailbox.sync_status = "syncing"
             mailbox.sync_error = None
@@ -98,11 +129,8 @@ class MailboxSyncService:
             last_synced_at = mailbox.last_synced_at
             generation = mailbox.generation
 
-            if last_synced_at is None:
-                latest_sent_stmt = select(func.max(EmailMessage.sent_at)).where(
-                    EmailMessage.mailbox_id == mailbox_id
-                )
-                last_synced_at = (await session.execute(latest_sent_stmt)).scalar_one_or_none()
+            # last_synced_at is only set once every page is stored. Until then the whole import window is
+            # searched again, because Gmail lists newest first and an interrupted import misses old mail.
 
             # Resolve gateway dynamically based on connection status
             gateway = await self._resolve_gateway(mailbox, session)
@@ -138,20 +166,16 @@ class MailboxSyncService:
                     repo = JobRepository(session)
 
                     for msg_data in sync_result.messages:
-                        # Check if already imported
-                        check_stmt = select(EmailMessage).where(EmailMessage.gmail_message_id == msg_data.gmail_message_id)
-                        check_res = await session.execute(check_stmt)
-                        if check_res.scalar_one_or_none():
-                            continue
-
                         # Determine direction from gateway labels or sender address match
                         sender_addr = parseaddr(msg_data.sender)[1].strip().lower()
                         direction = msg_data.direction
                         if direction == "inbound" and mailbox_email and sender_addr == mailbox_email:
                             direction = "outbound"
 
-                        # Insert raw email record
-                        email_msg = EmailMessage(
+                        # Insert the raw email. A concurrent sync may already have stored it, so conflicts
+                        # are skipped instead of failing the whole batch.
+                        insert_stmt = pg_insert(EmailMessage).values(
+                            id=uuid.uuid4(),
                             mailbox_id=mailbox_id,
                             gmail_message_id=msg_data.gmail_message_id,
                             gmail_thread_id=msg_data.gmail_thread_id,
@@ -165,17 +189,19 @@ class MailboxSyncService:
                             snippet=msg_data.snippet,
                             body_plain=msg_data.body_plain,
                             generation=generation,
-                        )
-                        session.add(email_msg)
-                        await session.flush()
+                        ).on_conflict_do_nothing(index_elements=["gmail_message_id"]).returning(EmailMessage.id)
+                        email_id = (await session.execute(insert_stmt)).scalar_one_or_none()
+                        if email_id is None:
+                            continue
 
                         # Enqueue processing job for this email
                         await repo.enqueue(
                             job_type="process_email",
-                            payload={"email_message_id": str(email_msg.id)},
-                            unique_key=f"process_email_{email_msg.id}",
+                            payload={"email_message_id": str(email_id)},
+                            unique_key=f"process_email_{email_id}",
                             generation=generation,
                             priority=2,
+                            max_attempts=PROCESS_EMAIL_MAX_ATTEMPTS,
                         )
                         new_messages_count += 1
 
@@ -234,6 +260,6 @@ class MailboxSyncService:
                 mb = await session.get(MailboxAccount, mailbox_id)
                 if mb:
                     mb.sync_status = "error"
-                    mb.sync_error = str(e)
+                    mb.sync_error = describe_google_error(e)
                 await session.commit()
             raise

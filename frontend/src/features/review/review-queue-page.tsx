@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Edit3, ExternalLink, FileCheck2, Mail, RefreshCw, X } from 'lucide-react'
 import { useAuth } from '../../app/use-auth'
 import { apiClient } from '../../lib/api'
+import { useSettings } from '../../lib/use-settings'
 import { cn } from '../../lib/cn'
 import { buildGmailThreadUrl, formatDateTime, formatNumber, formatPercent } from '../../lib/format'
 import { queryKeys } from '../../lib/query-keys'
@@ -27,6 +28,7 @@ type ReviewTab = 'pending' | 'resolved'
 export function ReviewQueuePage() {
   const queryClient = useQueryClient()
   const { auth } = useAuth()
+  const settings = useSettings()
   const timeZone = auth?.timezone || 'UTC'
 
   const [activeTab, setActiveTab] = useState<ReviewTab>('pending')
@@ -215,7 +217,7 @@ export function ReviewQueuePage() {
         <div className="space-y-4">
           {proposals.map((proposal) => {
             const changes = proposal.proposed_changes || {}
-            const gmailUrl = buildGmailThreadUrl(proposal.gmail_thread_id)
+            const gmailUrl = buildGmailThreadUrl(proposal.gmail_thread_id, settings?.mailbox_email)
             const confidence =
               typeof changes.confidence === 'number' ? changes.confidence : null
             const proposedStageKey =

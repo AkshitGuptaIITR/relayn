@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import require_authenticated_owner
-from app.auth.google_oauth import GOOGLE_TOKEN_URL, GoogleOAuthService
+from app.auth.google_oauth import GMAIL_READONLY_SCOPE, GOOGLE_TOKEN_URL, GoogleOAuthService
 from app.core.config import settings
 from app.db.session import get_db_session
 from app.models.mailbox import MailboxAccount
@@ -22,6 +22,7 @@ def get_redirect_uri(request: Request) -> str:
 @router.get("/connect")
 async def connect_google(
     request: Request,
+    calendar: bool = Query(True, description="Also ask for read-only access to calendar events"),
     session: dict = Depends(require_authenticated_owner),
     db: AsyncSession = Depends(get_db_session),
 ):
@@ -34,7 +35,7 @@ async def connect_google(
 
     oauth_service = GoogleOAuthService(db)
     redirect_uri = get_redirect_uri(request)
-    auth_url = await oauth_service.create_authorization_url(redirect_uri=redirect_uri)
+    auth_url = await oauth_service.create_authorization_url(redirect_uri=redirect_uri, include_calendar=calendar)
     return {"authorization_url": auth_url}
 
 
@@ -88,6 +89,10 @@ async def google_callback(
     token_data = token_resp.json()
     access_token = token_data.get("access_token")
     refresh_token = token_data.get("refresh_token")
+    # The owner can untick a permission on Google's screen, so record what was actually granted
+    granted_scopes = (token_data.get("scope") or "").split()
+    if GMAIL_READONLY_SCOPE not in granted_scopes:
+        return RedirectResponse(url=f"{settings.RELAYN_APP_URL}/settings?error=gmail_permission_missing")
 
     # 2. Get connected mailbox address via Gmail Profile API
     async with httpx.AsyncClient() as client:
@@ -118,13 +123,15 @@ async def google_callback(
         mailbox = MailboxAccount(
             email_address=user_email,
             encrypted_credentials=encrypted_creds,
-            scopes=["https://www.googleapis.com/auth/gmail.readonly"],
+            scopes=granted_scopes,
             sync_status="idle",
         )
         db.add(mailbox)
     else:
         mailbox.email_address = user_email
         mailbox.encrypted_credentials = encrypted_creds
+        mailbox.scopes = granted_scopes
+        mailbox.calendar_error = None
         mailbox.sync_status = "idle"
         mailbox.sync_error = None
 

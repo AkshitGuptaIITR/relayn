@@ -55,7 +55,7 @@ export function PipelineAnalyticsDashboard({ analytics }: Props) {
     summary,
     funnel_stages,
     status_distribution,
-    source_yield,
+    channels,
     stale_opportunities,
     sankey_nodes,
     sankey_links,
@@ -266,9 +266,9 @@ export function PipelineAnalyticsDashboard({ analytics }: Props) {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <Card className="lg:col-span-6">
           <CardHeader>
-            <CardTitle>Channel Yield Comparison</CardTitle>
+            <CardTitle>Channels</CardTitle>
             <CardDescription>
-              Compare direct cold applications against inbound recruiter outreach.
+              Where each opportunity came from, and how many led to a call.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -283,22 +283,22 @@ export function PipelineAnalyticsDashboard({ analytics }: Props) {
                       Total
                     </th>
                     <th scope="col" className="px-4 py-3 text-right">
-                      Active
+                      Moved on
                     </th>
                     <th scope="col" className="px-4 py-3 text-right">
-                      Screen Rate
+                      Calls
                     </th>
                     <th scope="col" className="px-5 py-3 text-right">
-                      Offers
+                      Calls per 100
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {source_yield.map((row) => (
-                    <tr key={row.opportunity_type} className="hover:bg-subtle transition-colors">
+                  {channels.map((row) => (
+                    <tr key={row.source} className="hover:bg-subtle transition-colors">
                       <td className="px-5 py-3.5 font-medium text-ink">
                         <Link
-                          to={`/opportunities?type=${row.opportunity_type}`}
+                          to={`/opportunities?source=${row.source}`}
                           className="hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
                         >
                           {row.label}
@@ -308,13 +308,13 @@ export function PipelineAnalyticsDashboard({ analytics }: Props) {
                         {formatNumber(row.total)}
                       </td>
                       <td className="px-4 py-3.5 text-right tabular-nums text-ink-secondary">
-                        {formatNumber(row.active)}
+                        {formatNumber(row.moved_forward)}
                       </td>
-                      <td className="px-4 py-3.5 text-right tabular-nums font-medium text-primary">
-                        {formatPercent(row.screen_rate)}
+                      <td className="px-4 py-3.5 text-right tabular-nums text-ink-secondary">
+                        {formatNumber(row.calls)}
                       </td>
-                      <td className="px-5 py-3.5 text-right tabular-nums font-semibold text-offer">
-                        {formatNumber(row.offers)}
+                      <td className="px-5 py-3.5 text-right tabular-nums font-semibold text-primary">
+                        {formatNumber(Math.round(row.call_rate * 100))}
                       </td>
                     </tr>
                   ))}

@@ -1,5 +1,6 @@
 import datetime
 import re
+from app.services.senders import company_domain_from, company_name_from_domain
 from app.schemas.extraction import (
     EmailExtractionResult,
     ExtractedContact,
@@ -21,7 +22,10 @@ class DeterministicFixtureProvider:
         subject: str,
         body_plain: str,
         direction: str = "inbound",
+        sent_at: datetime.datetime | None = None,
     ) -> EmailExtractionResult:
+        # Dates in an email are relative to when it was written, not to when it is processed
+        reference_day = sent_at.date() if sent_at else datetime.date.today()
         if direction == "outbound":
             return self._extract_outbound(recipients, subject, body_plain)
 
@@ -120,7 +124,7 @@ class DeterministicFixtureProvider:
                 ExtractedFollowUp(
                     title=f"Review offer from {company}",
                     description="Review compensation, equity terms, and deadline",
-                    due_date=datetime.date.today() + datetime.timedelta(days=5),
+                    due_date=reference_day + datetime.timedelta(days=5),
                 )
             ]
 
@@ -150,7 +154,7 @@ class DeterministicFixtureProvider:
                 ExtractedMilestone(
                     title=f"Technical Assessment for {company}",
                     milestone_type="technical_assessment",
-                    scheduled_date=datetime.date.today() + datetime.timedelta(days=4),
+                    scheduled_date=reference_day + datetime.timedelta(days=4),
                     is_time_uncertain=True,
                 )
             ]
@@ -158,7 +162,7 @@ class DeterministicFixtureProvider:
                 ExtractedFollowUp(
                     title=f"Complete {company} coding assessment",
                     description="Submit solution before deadline",
-                    due_date=datetime.date.today() + datetime.timedelta(days=4),
+                    due_date=reference_day + datetime.timedelta(days=4),
                 )
             ]
 
@@ -212,7 +216,7 @@ class DeterministicFixtureProvider:
                         round_number=2 if round_category != "recruiter_screen" else 1,
                         meeting_url=meeting_url,
                         prep_notes=prep_notes,
-                        scheduled_date=datetime.date.today() + datetime.timedelta(days=3),
+                        scheduled_date=reference_day + datetime.timedelta(days=3),
                         is_time_uncertain=False,
                     )
                 )
@@ -221,7 +225,7 @@ class DeterministicFixtureProvider:
                 ExtractedFollowUp(
                     title=f"Prepare for conversation with {company}",
                     description=f"Review recent project work for {role} discussion",
-                    due_date=datetime.date.today() + datetime.timedelta(days=2),
+                    due_date=reference_day + datetime.timedelta(days=2),
                 )
             ]
 
@@ -253,7 +257,7 @@ class DeterministicFixtureProvider:
                 ExtractedFollowUp(
                     title=f"Respond to {company} recruiter",
                     description=f"Reply with availability or decline politely",
-                    due_date=datetime.date.today() + datetime.timedelta(days=2),
+                    due_date=reference_day + datetime.timedelta(days=2),
                 )
             ]
 
@@ -325,16 +329,16 @@ class DeterministicFixtureProvider:
         )
 
     def _guess_company(self, sender: str, subject: str, body: str) -> str:
+        # Tool links such as meet.google.com or notion.so must not be mistaken for the employer
+        body = re.sub(r"https?://\S+|\S+@\S+", " ", body)
         # Check known brands in subject/body first
         for brand in ["Datadog", "Stripe", "Google", "Meta", "Anthropic", "Snowflake", "OpenAI", "Uber", "Airbnb", "Linear", "Figma", "Vercel", "Notion", "Coinbase", "Cloudflare"]:
-            if brand.lower() in subject.lower() or brand.lower() in body.lower():
+            if re.search(rf"\b{brand}\b(?!\s+(?:meet|calendar|docs?|drive|forms?)\b)", f"{subject} {body}", re.IGNORECASE):
                 return brand
 
-        domain_match = re.search(r"@([a-zA-Z0-9.-]+)\.([a-zA-Z]{2,})", sender)
-        if domain_match:
-            dom = domain_match.group(1).lower()
-            if dom not in ["gmail", "yahoo", "outlook", "hotmail", "medium", "amazon"]:
-                return dom.capitalize()
+        domain = company_domain_from(sender)
+        if domain and domain not in ("medium.com", "amazon.com"):
+            return company_name_from_domain(domain)
 
         return "Unknown Company"
 

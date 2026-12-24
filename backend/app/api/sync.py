@@ -7,6 +7,8 @@ from app.db.session import get_db_session
 from app.models.jobs import Job
 from app.models.mailbox import EmailMessage, MailboxAccount
 from app.schemas.sync import JobStatusResponse, SyncTriggerResponse
+from app.services.ai_pause import end_pause
+from app.services.calendar_sync import CalendarSyncService
 from app.services.sync import MailboxSyncService
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
@@ -22,8 +24,13 @@ async def trigger_sync(
     try:
         new_count = await sync_service.sync_mailbox(
             trigger="manual_trigger",
-            drain_on_resync=True,
+            drain_all=True,
         )
+        try:
+            await CalendarSyncService().sync_calendar()
+        except Exception:
+            # The reason is stored on the mailbox and shown on the Today page; the emails are in
+            pass
         return SyncTriggerResponse(
             message=f"Mailbox sync completed successfully. Ingested {new_count} new messages.",
             new_messages=new_count,
@@ -77,9 +84,21 @@ async def retry_failed_jobs(
     stmt = (
         update(Job)
         .where(Job.status == "failed")
-        .values(status="queued", attempts=0, last_error=None, lease_token=None, leased_until=None)
+        .values(status="queued", attempts=0, run_after=None, last_error=None, lease_token=None, leased_until=None)
     )
     res = await db.execute(stmt)
+    await end_pause(db)
     await db.commit()
     retried = res.rowcount or 0
     return {"message": f"Re-queued {retried} failed job(s).", "retried": retried}
+
+
+@router.post("/resume-ai")
+async def resume_ai(
+    session: dict = Depends(require_authenticated_owner),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """End the pause after a Gemini limit now, for example after changing the plan."""
+    await end_pause(db)
+    await db.commit()
+    return {"message": "Reading emails continues."}

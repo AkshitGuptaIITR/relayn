@@ -43,10 +43,18 @@ class Settings(BaseSettings):
     # Owner Preferences
     RELAYN_TIMEZONE: str = "UTC"
 
+    # First Gmail import: how far back to look
+    RELAYN_IMPORT_LOOKBACK_DAYS: int = Field(default=180, ge=1, le=3650)
+
     # AI Provider
     AI_PROVIDER: Literal["fixtures", "gemini"] = "fixtures"
     GEMINI_API_KEY: str | None = None
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    # When Gemini is unavailable, emails wait and are retried. Set to true to use the rule-based
+    # extractor instead, which is faster to recover but guesses companies and roles.
+    # Calls to Gemini in any 60 seconds; 0 means no limit. Set it a little below the limit of your plan.
+    GEMINI_REQUESTS_PER_MINUTE: int = 10
+    AI_FALLBACK_TO_RULES: bool = False
 
     # Google OAuth (Phase 5)
     GOOGLE_CLIENT_ID: str | None = None
