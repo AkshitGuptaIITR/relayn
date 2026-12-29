@@ -52,6 +52,7 @@ Analyze the provided email and extract structured career management insights acc
 - If primary_category is "career_automated" or "non_career", set is_career_related=false.
 - If primary_category is "career_direct" or "career_outreach", set is_career_related=true.
 - DO NOT invent a generic role title like "Software Engineer" if the role is not stated in the email. Set role_title=null, set confidence=0.7, and flag requires_human_review=true with review_reason="Role title not specified in email".
+- Rejected or closed: use current_stage="rejected" with event_type="rejection_received" when the company chose not to continue with the candidate. Use current_stage="closed" with event_type="position_closed" and lifecycle_intent="status_update" when the role itself ended: it was paused, frozen, cancelled, or filled and no longer open. If the email says both, use "rejected".
 - For Software Engineering interview rounds, classify round_category:
   * "recruiter_screen": Phone screen with recruiter/talent partner.
   * "technical_screen": Initial technical phone or video screen.

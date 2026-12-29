@@ -12,9 +12,18 @@ export const STAGE_META: Record<
   assessment: { label: 'Assessment / OA', variant: 'primary', rank: 4 },
   interviewing: { label: 'Interviewing', variant: 'interview', rank: 5 },
   offer: { label: 'Offer', variant: 'offer', rank: 6 },
-  rejected: { label: 'Rejected', variant: 'danger', rank: 7 },
-  withdrawn: { label: 'Withdrawn', variant: 'neutral', rank: 8 },
+  no_reply: { label: 'No reply', variant: 'warning', rank: 7 },
+  closed: { label: 'Closed by company', variant: 'neutral', rank: 8 },
+  rejected: { label: 'Rejected', variant: 'danger', rank: 9 },
+  withdrawn: { label: 'Withdrawn', variant: 'neutral', rank: 10 },
 }
+
+/** Someone decided to end these. */
+export const isEnded = (status: OpportunityStatus) =>
+  status === 'closed' || status === 'rejected' || status === 'withdrawn'
+
+/** In the active pipeline: not ended, and not given up on for lack of an answer. */
+export const isActive = (status: OpportunityStatus) => status !== 'no_reply' && !isEnded(status)
 
 export const TYPE_LABELS: Record<OpportunityType, string> = {
   application: 'Application',

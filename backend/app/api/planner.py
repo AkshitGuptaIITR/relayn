@@ -33,6 +33,7 @@ from app.services.drafts import build_draft, gmail_thread_url
 from app.services.nudges import Nudge, load_nudges, load_situations
 from app.services.opportunity_actions import add_event, record_outcome, reopen_milestone
 from app.services.senders import name_of
+from app.services.statuses import apply_contact, stage_of
 
 router = APIRouter(prefix="/api", tags=["planner"], dependencies=[Depends(require_authenticated_owner)])
 
@@ -178,6 +179,7 @@ async def _record_sent(db: AsyncSession, opportunity: Opportunity) -> None:
     nudges = await load_nudges(db, now, await resolve_owner_timezone(db), [opportunity.id])
     title = nudge_title(nudges[0]) if nudges else "Follow-up"
     event = add_event(db, opportunity.id, "follow_up_sent", f"You marked this as sent: {title}", now)
+    apply_contact(opportunity, stage_of(opportunity), now, now)
     opportunity.snoozed_until = None
     tasks = (
         await db.execute(

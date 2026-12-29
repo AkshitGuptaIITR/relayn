@@ -9,6 +9,8 @@ export type OpportunityStatus =
   | 'interviewing'
   | 'assessment'
   | 'offer'
+  | 'no_reply'
+  | 'closed'
   | 'rejected'
   | 'withdrawn'
 
@@ -276,6 +278,8 @@ export interface AnalyticsSummary {
   offers_count: number
   rejected_count: number
   withdrawn_count: number
+  no_reply_count: number
+  closed_count: number
   pending_follow_ups_count: number
   overdue_follow_ups_count: number
   pending_reviews_count: number

@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.career import Opportunity, OpportunityEvent
-from app.services.matching import TERMINAL_STAGES
+from app.services.matching import INACTIVE_STAGES
 from app.services.sources import SOURCE_LABELS
 
 CALL_EVENTS = {"screening_scheduled", "interview_scheduled", "interview_completed"}
@@ -48,7 +48,7 @@ async def load_channel_stats(session: AsyncSession) -> list[ChannelStats]:
         entry = stats.setdefault(key, ChannelStats(key, SOURCE_LABELS[key]))
         seen = events.get(opportunity_id, set())
         entry.total += 1
-        entry.active += status not in TERMINAL_STAGES
+        entry.active += status not in INACTIVE_STAGES
         entry.moved_forward += bool(seen & PROGRESS_EVENTS) or status in {"screening", "assessment", *CALL_STATUSES}
         entry.calls += bool(seen & CALL_EVENTS) or status in CALL_STATUSES
         entry.offers += status == "offer" or "offer_received" in seen

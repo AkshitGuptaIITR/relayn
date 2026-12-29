@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy import select
 from app.db.session import async_session_factory
 from app.jobs.dispatcher import JobDispatcher
-from app.jobs.handlers import ProcessEmailHandler, SyncCalendarHandler, SyncMailboxHandler
+from app.jobs.handlers import MarkNoReplyHandler, ProcessEmailHandler, SyncCalendarHandler, SyncMailboxHandler
 from app.jobs.repository import JobRepository
 from app.integrations.llm.base import AIRateLimitedError
 from app.models.mailbox import MailboxAccount
@@ -21,6 +21,7 @@ def create_default_dispatcher() -> JobDispatcher:
     dispatcher.register("sync_mailbox", SyncMailboxHandler())
     dispatcher.register("sync_calendar", SyncCalendarHandler())
     dispatcher.register("process_email", ProcessEmailHandler())
+    dispatcher.register("mark_no_reply", MarkNoReplyHandler())
     return dispatcher
 
 
@@ -196,14 +197,15 @@ class BackgroundWorker:
                 break
 
     async def enqueue_recurring_jobs(self) -> None:
-        """Queue one mailbox sync and one calendar sync, unless the previous run is still pending."""
+        """Queue the syncs and the check for silent companies, unless the previous run is still pending."""
         async with async_session_factory() as session:
             generation = (
                 await session.execute(select(MailboxAccount.generation).limit(1))
             ).scalar_one_or_none() or 1
             repo = JobRepository(session)
             # Ahead of reading emails (2), or a long first import would keep new mail out for hours
-            for job_type, priority in (("sync_mailbox", 3), ("sync_calendar", 3)):
+            # The check for silent companies comes last (1), once the new mail has been read
+            for job_type, priority in (("sync_mailbox", 3), ("sync_calendar", 3), ("mark_no_reply", 1)):
                 await repo.enqueue(
                     job_type=job_type,
                     payload={"trigger": "scheduled"},

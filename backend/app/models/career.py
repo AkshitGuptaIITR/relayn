@@ -1,9 +1,11 @@
 import datetime
+import enum
 import uuid
 from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Enum,
     ForeignKey,
     Index,
     Integer,
@@ -13,6 +15,25 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
+
+
+class OpportunityStatus(enum.StrEnum):
+    """How far an application got. The database enum and the API use this list."""
+
+    LEAD = "lead"
+    APPLIED = "applied"
+    SCREENING = "screening"
+    ASSESSMENT = "assessment"
+    INTERVIEWING = "interviewing"
+    OFFER = "offer"
+    NO_REPLY = "no_reply"  # Nobody answered; set by date, see app/services/statuses.py
+    CLOSED = "closed"  # The company paused, froze, filled or cancelled the role
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
+
+
+# Plain strings in Python, a real enum type in Postgres
+OPPORTUNITY_STATUS = Enum(*(s.value for s in OpportunityStatus), name="opportunity_status", validate_strings=True)
 
 
 class Company(Base, TimestampMixin):
@@ -70,13 +91,16 @@ class Opportunity(Base, TimestampMixin):
         nullable=False,
     )  # application, lead
 
-    # Status state machine
+    # Status state machine, see OpportunityStatus. Change it through app/services/statuses.py
     status: Mapped[str] = mapped_column(
-        String(32),
-        default="applied",
+        OPPORTUNITY_STATUS,
+        default=OpportunityStatus.APPLIED.value,
+        server_default=OpportunityStatus.APPLIED.value,
         nullable=False,
         index=True,
-    )  # lead, applied, screening, interviewing, assessment, offer, rejected, withdrawn
+    )
+    # The stage it had when it went quiet, so a late reply can bring it back. NULL unless status is no_reply.
+    status_before_no_reply: Mapped[str | None] = mapped_column(OPPORTUNITY_STATUS, nullable=True)
 
     # Provenance
     provenance: Mapped[str] = mapped_column(
@@ -169,7 +193,7 @@ class OpportunityEvent(Base, TimestampMixin):
     event_type: Mapped[str] = mapped_column(
         String(64),
         nullable=False,
-    )  # application_submitted, recruiter_outreach, screening_invitation, interview_scheduled, rejection_received, offer_received, etc.
+    )  # application_submitted, recruiter_outreach, screening_invitation, interview_scheduled, rejection_received, position_closed, offer_received, etc.
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     occurred_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True),

@@ -33,7 +33,7 @@ EmailLifecycleIntent = Literal[
 # Opportunity types
 OpportunityType = Literal["application", "lead"]
 
-# Stage / Status progression
+# Stage / Status progression. "no_reply" is missing on purpose: it depends on the date, not on an email.
 OpportunityStage = Literal[
     "lead",
     "applied",
@@ -41,6 +41,7 @@ OpportunityStage = Literal[
     "interviewing",
     "assessment",
     "offer",
+    "closed",
     "rejected",
     "withdrawn",
 ]
@@ -58,6 +59,7 @@ EventType = Literal[
     "interview_scheduled",
     "interview_completed",
     "rejection_received",
+    "position_closed",
     "offer_received",
     "offer_accepted",
     "offer_declined",

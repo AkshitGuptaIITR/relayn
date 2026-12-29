@@ -2,7 +2,9 @@ import logging
 import uuid
 from typing import Any
 from app.services.calendar_sync import CalendarSyncService
+from app.db.session import async_session_factory
 from app.services.pipeline import CareerPipelineService
+from app.services.statuses import mark_no_reply
 from app.services.sync import MailboxSyncService
 
 logger = logging.getLogger("relayn.handlers")
@@ -44,3 +46,12 @@ class ProcessEmailHandler:
             raise ValueError("Missing email_message_id in payload")
         email_id = uuid.UUID(email_id_str)
         await self.pipeline_service.process_email_message(email_id)
+
+
+class MarkNoReplyHandler:
+    """Handler for 'mark_no_reply' jobs."""
+
+    async def handle(self, payload: dict[str, Any]) -> None:
+        async with async_session_factory() as session:
+            await mark_no_reply(session)
+            await session.commit()

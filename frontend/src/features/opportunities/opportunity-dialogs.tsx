@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../../lib/api'
 import { queryKeys, refreshCareerData } from '../../lib/query-keys'
-import { ALL_STATUS_OPTIONS, OUTCOME_META, ROUND_CATEGORY_META, SOURCE_OPTIONS, STAGE_META } from '../../lib/stage-meta'
+import { ALL_STATUS_OPTIONS, OUTCOME_META, ROUND_CATEGORY_META, SOURCE_OPTIONS, STAGE_META, isActive } from '../../lib/stage-meta'
 import type { InterviewRoundCategory, Milestone, OpportunitySummary } from '../../types/career'
 import type { InterviewOutcome } from '../../types/planner'
 import { Alert } from '../../components/ui/alert'
@@ -107,7 +107,7 @@ export function AddOpportunityDialog({ onClose }: { onClose: () => void }) {
           label="Stage"
           name="status"
           defaultValue="applied"
-          options={ALL_STATUS_OPTIONS.filter((o) => !['rejected', 'withdrawn'].includes(o.value))}
+          options={ALL_STATUS_OPTIONS.filter((o) => isActive(o.value))}
         />
         <Input label="Contact name" name="contact_name" hint="Optional" />
         <Input label="Contact email" name="contact_email" type="email" hint="Optional, needed for drafts" />

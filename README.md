@@ -170,6 +170,7 @@ flowchart TD
 4. **Monotonic Status Projection**: The pipeline enforces a unidirectional rank:
    $$\text{Lead} < \text{Applied} < \text{Screening} < \text{Assessment} < \text{Interviewing} < \text{Offer} / \text{Rejected}$$
    Historical emails arriving out of order will never demote an active offer or interview loop back to "Applied". One exception uses the email dates: a rejected application reopens when a **newer** email shows a screen, assessment, interview or offer.
+5. **Nothing Stays "Applied" Forever**: After 30 days without any contact, an application moves to **No reply** and leaves the active pipeline. If they answer later, it returns to the stage it had. **Closed by company** is for roles that were paused, frozen, filled or cancelled.
 
 ---
 

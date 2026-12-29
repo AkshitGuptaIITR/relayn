@@ -16,6 +16,7 @@ from app.models.career import (
     Opportunity,
     OpportunityContact,
     OpportunityEvent,
+    OpportunityStatus,
     ReviewProposal,
 )
 from app.models.mailbox import EmailMessage
@@ -48,6 +49,8 @@ from app.schemas.career import (
 
 from app.schemas.planner import ChannelStatsDTO
 from app.services.channels import load_channel_stats
+from app.services.matching import INACTIVE_STAGES
+from app.services.statuses import NO_REPLY, set_status, stage_of
 
 router = APIRouter(prefix="/api/career", tags=["career"])
 
@@ -70,7 +73,7 @@ def _is_upcoming_milestone(
     today: datetime.date,
 ) -> bool:
     """Return True only for pending milestones on active opportunities that are not in the past."""
-    if milestone.status != "pending" or opp_status in {"rejected", "withdrawn"}:
+    if milestone.status != "pending" or opp_status in INACTIVE_STAGES:
         return False
     if milestone.scheduled_at is not None:
         scheduled_at = milestone.scheduled_at
@@ -84,7 +87,7 @@ def _is_upcoming_milestone(
 
 @router.get("/opportunities", response_model=list[OpportunitySummaryDTO])
 async def list_opportunities(
-    status_filter: str | None = Query(None, alias="status"),
+    status_filter: OpportunityStatus | None = Query(None, alias="status"),
     type_filter: str | None = Query(None, alias="type"),
     session: dict = Depends(require_authenticated_owner),
     db: AsyncSession = Depends(get_db_session),
@@ -283,7 +286,7 @@ async def update_opportunity(
     changes: list[str] = []
     if payload.status is not None and payload.status != opp.status:
         changes.append(f"stage {opp.status} -> {payload.status}")
-        opp.status = payload.status
+        set_status(opp, payload.status)
     if payload.role_title is not None:
         cleaned_role = payload.role_title.strip()
         if cleaned_role and cleaned_role != opp.role_title:
@@ -525,10 +528,9 @@ async def resolve_review_proposal(
                 applied_notes.append(f"role={opp.role_title}")
             if (
                 isinstance(next_stage, str)
-                and next_stage in {"lead", "applied", "screening", "assessment", "interviewing", "offer", "rejected", "withdrawn"}
-                and next_stage != opp.status
+                and next_stage in list(OpportunityStatus)
+                and set_status(opp, next_stage)
             ):
-                opp.status = next_stage
                 applied_notes.append(f"stage={opp.status}")
 
             opp.provenance = "manual" if action == "edited" else "confirmed"
@@ -569,6 +571,8 @@ STATUS_LABELS: list[tuple[str, str]] = [
     ("assessment", "Assessment / OA"),
     ("interviewing", "Interviewing"),
     ("offer", "Offer"),
+    ("no_reply", "No reply"),
+    ("closed", "Closed by company"),
     ("rejected", "Rejected"),
     ("withdrawn", "Withdrawn"),
 ]
@@ -611,6 +615,8 @@ async def get_pipeline_analytics(
     offers_count = 0
     rejected_count = 0
     withdrawn_count = 0
+    no_reply_count = 0
+    closed_count = 0
     pending_follow_ups_count = 0
     overdue_follow_ups_count = 0
 
@@ -635,7 +641,8 @@ async def get_pipeline_analytics(
 
     for opp in opps:
         status_counts[opp.status] = status_counts.get(opp.status, 0) + 1
-        is_active = opp.status not in {"rejected", "withdrawn"}
+        is_active = opp.status not in INACTIVE_STAGES
+        stage = stage_of(opp)  # How far a silent application got still counts in the funnel
         if is_active:
             active_pipeline += 1
         if opp.opportunity_type == "lead":
@@ -651,12 +658,16 @@ async def get_pipeline_analytics(
             rejected_count += 1
         elif opp.status == "withdrawn":
             withdrawn_count += 1
+        elif opp.status == NO_REPLY:
+            no_reply_count += 1
+        elif opp.status == "closed":
+            closed_count += 1
 
         event_types = {e.event_type for e in opp.events}
-        has_offer = opp.status == "offer" or bool(event_types & OFFER_EVENT_TYPES)
-        has_interview = has_offer or opp.status == "interviewing" or bool(event_types & INTERVIEW_EVENT_TYPES)
-        has_tech = has_interview or opp.status == "assessment" or bool(event_types & TECH_EVENT_TYPES)
-        has_screen = has_tech or opp.status == "screening" or bool(event_types & SCREEN_EVENT_TYPES)
+        has_offer = stage == "offer" or bool(event_types & OFFER_EVENT_TYPES)
+        has_interview = has_offer or stage == "interviewing" or bool(event_types & INTERVIEW_EVENT_TYPES)
+        has_tech = has_interview or stage == "assessment" or bool(event_types & TECH_EVENT_TYPES)
+        has_screen = has_tech or stage == "screening" or bool(event_types & SCREEN_EVENT_TYPES)
 
         if has_screen:
             reached_screen_total += 1
@@ -700,13 +711,13 @@ async def get_pipeline_analytics(
 
         # Build exact, flow-conserving Sankey DAG path for this opportunity
         entry_node = "entry_lead" if opp.opportunity_type == "lead" else "entry_applied"
-        visited_screen = opp.status == "screening" or bool(
+        visited_screen = stage == "screening" or bool(
             event_types & {"screening_invitation", "screening_scheduled"}
         )
-        visited_assessment = opp.status == "assessment" or bool(
+        visited_assessment = stage == "assessment" or bool(
             event_types & {"technical_assessment_assigned", "technical_assessment_submitted"}
         )
-        visited_interview = opp.status == "interviewing" or bool(
+        visited_interview = stage == "interviewing" or bool(
             event_types & {"interview_scheduled", "interview_completed"}
         )
 
@@ -716,8 +727,10 @@ async def get_pipeline_analytics(
             outcome_node = "outcome_rejected"
         elif opp.status == "withdrawn":
             outcome_node = "outcome_withdrawn"
-        elif opp.status in {"lead", "applied", "screening", "assessment"} and days_idle >= 30:
-            outcome_node = "outcome_ghosted"
+        elif opp.status == "closed":
+            outcome_node = "outcome_closed"
+        elif opp.status == NO_REPLY:
+            outcome_node = "outcome_no_reply"
         else:
             outcome_node = "outcome_active"
 
@@ -866,7 +879,8 @@ async def get_pipeline_analytics(
         ("stage_interview", "Interview Loop", 3, "interview", "/opportunities?status=interviewing"),
         ("outcome_active", "In Progress", 4, "neutral", "/opportunities?status=active"),
         ("outcome_offer", "Offers Received", 4, "offer", "/opportunities?status=offer"),
-        ("outcome_ghosted", "Ghosted (30d+)", 4, "warning", "/opportunities?status=active"),
+        ("outcome_no_reply", "No reply", 4, "warning", "/opportunities?status=no_reply"),
+        ("outcome_closed", "Closed by company", 4, "muted", "/opportunities?status=closed"),
         ("outcome_rejected", "Rejected", 4, "danger", "/opportunities?status=rejected"),
         ("outcome_withdrawn", "Withdrawn", 4, "muted", "/opportunities?status=withdrawn"),
     ]
@@ -899,6 +913,8 @@ async def get_pipeline_analytics(
             offers_count=offers_count,
             rejected_count=rejected_count,
             withdrawn_count=withdrawn_count,
+            no_reply_count=no_reply_count,
+            closed_count=closed_count,
             pending_follow_ups_count=pending_follow_ups_count,
             overdue_follow_ups_count=overdue_follow_ups_count,
             pending_reviews_count=pending_reviews_count,

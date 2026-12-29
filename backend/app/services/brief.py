@@ -25,7 +25,7 @@ from app.models.planner import BriefActionState, CalendarEvent
 from app.services.ai_pause import get_pause
 from app.services.channels import ChannelStats, channel_insights, load_channel_stats
 from app.services.drafts import gmail_thread_url
-from app.services.matching import TERMINAL_STAGES
+from app.services.matching import INACTIVE_STAGES, TERMINAL_STAGES
 from app.services.nudges import Nudge, format_day, load_nudges
 
 WARM_NUDGES_PER_DAY = 8
@@ -52,7 +52,7 @@ RECAP_GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
         "Replies and follow-ups you sent",
         frozenset({"candidate_reply_sent", "follow_up_sent", "contact_logged_out", "technical_assessment_submitted"}),
     ),
-    ("rejections", "Rejections", frozenset({"rejection_received", "offer_declined"})),
+    ("rejections", "Rejections", frozenset({"rejection_received", "position_closed", "offer_declined"})),
 )
 # Interviews held are taken from the schedule, so emails about them are not listed a second time
 REPLY_LIKE_TASK = re.compile(r"\b(reply|respond|follow[ -]?up|availability|get back|answer)\b", re.IGNORECASE)
@@ -348,7 +348,7 @@ async def _milestone_actions(
             select(Milestone)
             .join(Opportunity)
             .options(selectinload(Milestone.opportunity).selectinload(Opportunity.company))
-            .where(Milestone.status == "pending", Opportunity.status.notin_(TERMINAL_STAGES))
+            .where(Milestone.status == "pending", Opportunity.status.notin_(INACTIVE_STAGES))
         )
     ).scalars().all()
     actions: list[ActionItem] = []
@@ -423,7 +423,7 @@ async def _task_actions(
             .where(
                 FollowUpTask.status == "pending",
                 FollowUpTask.due_date <= today + datetime.timedelta(days=TASK_HORIZON_DAYS),
-                Opportunity.status.notin_(TERMINAL_STAGES),
+                Opportunity.status.notin_(INACTIVE_STAGES),
             )
             .order_by(FollowUpTask.due_date.desc())
         )

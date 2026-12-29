@@ -2,6 +2,7 @@ import datetime
 import uuid
 from typing import Literal
 from pydantic import BaseModel, Field
+from app.models.career import OpportunityStatus
 from app.schemas.planner import ChannelStatsDTO
 
 
@@ -121,18 +122,6 @@ class OpportunityDetailDTO(BaseModel):
     source_emails: list[SourceEmailDTO] = []
 
 
-OpportunityStatusLiteral = Literal[
-    "lead",
-    "applied",
-    "screening",
-    "assessment",
-    "interviewing",
-    "offer",
-    "rejected",
-    "withdrawn",
-]
-
-
 OpportunitySourceLiteral = Literal[
     "cold_email",
     "linkedin",
@@ -145,7 +134,7 @@ OpportunitySourceLiteral = Literal[
 
 
 class UpdateOpportunityRequest(BaseModel):
-    status: OpportunityStatusLiteral | None = None
+    status: OpportunityStatus | None = None
     role_title: str | None = Field(default=None, min_length=1, max_length=255)
     opportunity_type: Literal["application", "lead"] | None = None
     location: str | None = Field(default=None, max_length=128)
@@ -192,16 +181,7 @@ class ReviewProposalDTO(BaseModel):
 class ResolveReviewProposalRequest(BaseModel):
     company_name: str | None = Field(default=None, min_length=1, max_length=255)
     role_title: str | None = Field(default=None, min_length=1, max_length=255)
-    stage: Literal[
-        "lead",
-        "applied",
-        "screening",
-        "assessment",
-        "interviewing",
-        "offer",
-        "rejected",
-        "withdrawn",
-    ] | None = None
+    stage: OpportunityStatus | None = None
 
 
 class FunnelStageDTO(BaseModel):
@@ -298,6 +278,8 @@ class AnalyticsSummaryDTO(BaseModel):
     offers_count: int
     rejected_count: int
     withdrawn_count: int
+    no_reply_count: int
+    closed_count: int
     pending_follow_ups_count: int
     overdue_follow_ups_count: int
     pending_reviews_count: int

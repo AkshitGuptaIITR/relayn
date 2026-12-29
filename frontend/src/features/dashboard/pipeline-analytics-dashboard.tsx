@@ -34,6 +34,8 @@ const STAGE_COLORS: Record<OpportunityStatus, string> = {
   assessment: '#2563EB',
   interviewing: '#0F766E',
   offer: '#15803D',
+  no_reply: '#B45309',
+  closed: '#8A8983',
   rejected: '#B91C1C',
   withdrawn: '#A1A1AA',
 }
@@ -208,11 +210,11 @@ export function PipelineAnalyticsDashboard({ analytics }: Props) {
           <CardHeader>
             <CardTitle>Current Status Distribution</CardTitle>
             <CardDescription>
-              Live headcount of opportunities across every pipeline state, including withdrawn.
+              Live headcount of opportunities across every pipeline state, including the ones that ended.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="h-64 w-full">
+            <div className="h-80 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={chartData}

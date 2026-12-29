@@ -111,6 +111,28 @@ class DeterministicFixtureProvider:
                 evidence_quote="we have decided to move forward with other candidates",
             )
 
+        # 2b. The role itself ended
+        closed_phrases = [
+            "position has been closed", "role has been closed", "position has been filled", "role has been filled",
+            "position is no longer available", "role is no longer available", "paused hiring", "hiring freeze",
+            "put this role on hold", "position has been cancelled", "role has been cancelled",
+        ]
+        if any(w in sub_lower or w in body_lower for w in closed_phrases):
+            company = self._guess_company(sender, subject, body_plain)
+            role = self._guess_role(subject, body_plain)
+            return EmailExtractionResult(
+                primary_category="career_direct",
+                lifecycle_intent="status_update",
+                is_career_related=True,
+                confidence=0.9,
+                company_name=company,
+                role_title=role,
+                opportunity_type="application",
+                current_stage="closed",
+                event_type="position_closed",
+                event_summary=f"{company} closed the role {role}",
+            )
+
         # 3. Offer check
         if "offer" in sub_lower or "thrilled to formally extend an offer" in body_lower:
             company = self._guess_company(sender, subject, body_plain)

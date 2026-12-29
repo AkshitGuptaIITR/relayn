@@ -16,9 +16,10 @@ from app.integrations.calendar.google import CalendarGateway, GoogleCalendarGate
 from app.models.career import Company, Contact, Milestone, Opportunity, OpportunityContact, OpportunityEvent
 from app.models.mailbox import MailboxAccount
 from app.models.planner import CalendarEvent
-from app.services.matching import TERMINAL_STAGES, UNKNOWN_COMPANY, next_status, role_words
+from app.services.matching import INACTIVE_STAGES, UNKNOWN_COMPANY, next_status, role_words
 from app.services.milestones import MilestoneFacts, upsert_milestone
 from app.services.senders import address_of, company_domain_from
+from app.services.statuses import apply_contact, stage_of
 from app.services.sync import describe_google_error
 
 logger = logging.getLogger("relayn.calendar")
@@ -83,7 +84,7 @@ async def match_event(
             key=lambda o: (
                 names_role(o, title_words),
                 names_role(o, description_words),
-                o.status not in TERMINAL_STAGES,
+                o.status not in INACTIVE_STAGES,
                 as_utc(o.updated_at),
             ),
             default=None,
@@ -184,9 +185,10 @@ async def link_event(
                 provenance="calendar",
             )
         )
-        opportunity.status = next_status(
-            opportunity.status, stage, email_at=noted_at, closed_at=None, last_active_at=None
+        reached = next_status(
+            stage_of(opportunity), stage, email_at=noted_at, closed_at=None, last_active_at=None
         )
+        apply_contact(opportunity, reached, as_utc(event.starts_at), now)
 
 
 class CalendarSyncService:

@@ -35,6 +35,7 @@ import {
   SOURCE_LABELS,
   SOURCE_OPTIONS,
   STAGE_META,
+  isEnded,
   TYPE_LABELS,
 } from '../../lib/stage-meta'
 import type {
@@ -239,7 +240,7 @@ export function OpportunityDetailView({ opportunityId }: Props) {
   }
 
   const stageMeta = STAGE_META[opp.status] ?? { label: opp.status, variant: 'neutral' as const }
-  const isOpen = !['rejected', 'withdrawn'].includes(opp.status)
+  const isOpen = !isEnded(opp.status)
   const isSnoozed = Boolean(opp.snoozed_until && opp.snoozed_until > new Date().toISOString().slice(0, 10))
   const interviewRounds = opp.milestones.filter((m) => m.milestone_type === 'interview')
   const assessmentsAndDeadlines = opp.milestones.filter((m) => m.milestone_type !== 'interview')

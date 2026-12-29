@@ -18,10 +18,14 @@ STAGE_RANK = {
     "assessment": 4,
     "interviewing": 5,
     "offer": 6,
+    "closed": 7,
     "rejected": 7,
     "withdrawn": 7,
 }
-TERMINAL_STAGES = {"rejected", "withdrawn"}
+# Someone decided to end these
+TERMINAL_STAGES = {"closed", "rejected", "withdrawn"}
+# Not part of the active pipeline. A no_reply application still belongs to its thread and can come back.
+INACTIVE_STAGES = TERMINAL_STAGES | {"no_reply"}
 # Only these show that a closed process has really started again
 REOPENING_STAGES = {"screening", "assessment", "interviewing", "offer"}
 
@@ -93,6 +97,7 @@ def next_status(
     - A rejection that is older than the latest progress does not close the opportunity.
 
     An older email processed late can therefore never undo what a newer one established.
+    "no_reply" is not a stage here: callers pass the stage from before it (see services/statuses.py).
     """
     if not proposed or proposed == current:
         return current
