@@ -610,21 +610,27 @@ export function SettingsPage() {
                 <div>
                   <dt className="text-xs text-ink-muted">Orchestrator</dt>
                   <dd className="mt-0.5 font-mono text-xs font-medium text-ink">
-                    {settings.ai_framework}
+                    {settings.mail_reader === 'claude' ? 'local MCP server' : settings.ai_framework}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs text-ink-muted">Configured Provider</dt>
-                  <dd className="mt-0.5 font-medium capitalize text-ink">{settings.ai_provider}</dd>
+                  <dd className="mt-0.5 font-medium capitalize text-ink">
+                    {settings.mail_reader === 'claude' ? 'Claude' : settings.ai_provider}
+                  </dd>
                 </div>
                 <div>
                   <dt className="text-xs text-ink-muted">Active Model</dt>
-                  <dd className="mt-0.5 font-mono text-xs text-ink">{settings.ai_model}</dd>
+                  <dd className="mt-0.5 font-mono text-xs text-ink">
+                    {settings.mail_reader === 'claude' ? 'Claude app' : settings.ai_model}
+                  </dd>
                 </div>
               </dl>
 
               <p className="text-xs text-ink-muted leading-relaxed">
-                {settings.ai_provider === 'gemini'
+                {settings.mail_reader === 'claude'
+                  ? 'Claude reads your Gmail through its own connection and saves job emails here. Relayn does not fetch Gmail, and no email is sent to Gemini to be read.'
+                  : settings.ai_provider === 'gemini'
                   ? 'When Gemini extraction is enabled, sanitized plain-text email subjects and bodies are sent to the configured Gemini API for structured classification.'
                   : 'Running in deterministic local fixture mode. No email contents are transmitted to external LLM providers.'}
               </p>

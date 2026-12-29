@@ -10,6 +10,7 @@ class SettingsResponse(BaseModel):
     sync_status: str = "idle"
     has_google_credentials: bool = False
     google_oauth_configured: bool = False
+    mail_reader: str = "relayn"
     ai_provider: str = "fixtures"
     ai_model: str = "deterministic-fixtures"
     ai_framework: str = "pydantic-ai"

@@ -101,6 +101,16 @@ def seed_demo(
 
 
 @app.command()
+def mcp_config():
+    """Print the settings that connect the Claude desktop app to Relayn on this computer."""
+    import json
+
+    # The interpreter of this environment, so the Claude app does not have to find uv
+    server = {"command": sys.executable, "args": ["-m", "app.mcp_server"]}
+    print(json.dumps({"mcpServers": {"relayn": server}}, indent=2))
+
+
+@app.command()
 def up(
     port: int = typer.Option(8000, help="Port of the API and, when built, the web app"),
     migrate: bool = typer.Option(True, help="Apply database migrations first"),

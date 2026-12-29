@@ -39,6 +39,9 @@ custom_emails.json
 .DS_Store
 Thumbs.db
 
+# Job mail that Claude prepared for import
+imports/
+
 # Agent skills (restore via: npx skills experimental_install -a antigravity)
 .agents/
 

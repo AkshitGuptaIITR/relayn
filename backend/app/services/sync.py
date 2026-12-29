@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.google_oauth import GoogleOAuthService
+from app.core.config import settings
 from app.db.session import async_session_factory
 from app.integrations.mailbox.gateway import SyncResult
 from app.integrations.mailbox.gmail import GmailGateway
@@ -101,6 +102,10 @@ class MailboxSyncService:
         drain_all: bool = False,
         drain_on_resync: bool = False,
     ) -> int:
+        if settings.MAIL_READER == "claude" and self._custom_gateway is None:
+            logger.info("Claude reads the mail; skipping mailbox sync.")
+            return 0
+
         async with async_session_factory() as session:
             # 1. Get or create singleton MailboxAccount
             stmt = select(MailboxAccount).limit(1)

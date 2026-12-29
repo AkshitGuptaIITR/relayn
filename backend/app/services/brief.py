@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth.google_oauth import CALENDAR_READONLY_SCOPE
+from app.core.config import settings
 from app.core.clock import as_utc, day_bounds, resolve_owner_timezone
 from app.models.auth import InstallationState
 from app.models.career import FollowUpTask, Milestone, Opportunity, OpportunityEvent, ReviewProposal
@@ -36,6 +37,7 @@ OLD_TASK_DAYS = 21
 LOG_WINDOW_DAYS = 7
 MEETING_LENGTH = datetime.timedelta(minutes=45)
 STALE_SYNC = datetime.timedelta(hours=2)
+STALE_CLAUDE_CHECK = datetime.timedelta(hours=36)
 
 RECAP_GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("offers", "Offers", frozenset({"offer_received", "offer_accepted"})),
@@ -526,8 +528,17 @@ async def _freshness(session: AsyncSession, now: datetime.datetime) -> Freshness
     failed = (await session.execute(select(func.count(Job.id)).where(Job.status == "failed"))).scalar() or 0
     warnings: list[str] = []
     calendar_state = "not_connected"
+    claude_reads = settings.MAIL_READER == "claude"
+    if claude_reads:
+        waiting = 0  # Mail left over from Relayn's own import is not waiting for anyone
+        if mailbox is None or mailbox.last_synced_at is None:
+            warnings.append("Claude has not finished reading your job mail yet, so this list may be incomplete.")
+        elif now - as_utc(mailbox.last_synced_at) > STALE_CLAUDE_CHECK:
+            warnings.append("Claude last checked your job mail over a day ago. Ask it to check again.")
     if mailbox and mailbox.encrypted_credentials:
-        if mailbox.sync_status == "error":
+        if claude_reads:
+            pass
+        elif mailbox.sync_status == "error":
             warnings.append(f"Gmail sync is failing: {mailbox.sync_error or 'unknown error'}")
         elif mailbox.last_synced_at is None:
             warnings.append("Your first Gmail import has not finished yet, so this list may be incomplete.")

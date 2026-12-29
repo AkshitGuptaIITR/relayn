@@ -3,6 +3,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import require_authenticated_owner
+from app.core.config import settings
 from app.db.session import get_db_session
 from app.models.jobs import Job
 from app.models.mailbox import EmailMessage, MailboxAccount
@@ -31,6 +32,11 @@ async def trigger_sync(
         except Exception:
             # The reason is stored on the mailbox and shown on the Today page; the emails are in
             pass
+        if settings.MAIL_READER == "claude":
+            return SyncTriggerResponse(
+                message="Claude reads your mail, so Relayn did not fetch anything. Ask Claude to check your job mail.",
+                new_messages=0,
+            )
         return SyncTriggerResponse(
             message=f"Mailbox sync completed successfully. Ingested {new_count} new messages.",
             new_messages=new_count,
@@ -63,10 +69,11 @@ async def get_sync_and_job_status(
     status_counts = dict(jobs_res.fetchall())
 
     return JobStatusResponse(
-        sync_status=mailbox.sync_status if mailbox else "idle",
+        # Relayn's own connection does not matter while Claude reads the mail
+        sync_status=mailbox.sync_status if mailbox and settings.MAIL_READER == "relayn" else "idle",
         last_synced_at=mailbox.last_synced_at if mailbox else None,
         last_history_id=mailbox.last_history_id if mailbox else None,
-        sync_error=mailbox.sync_error if mailbox else None,
+        sync_error=mailbox.sync_error if mailbox and settings.MAIL_READER == "relayn" else None,
         queued_jobs=status_counts.get("queued", 0),
         running_jobs=status_counts.get("running", 0),
         completed_jobs=status_counts.get("completed", 0),

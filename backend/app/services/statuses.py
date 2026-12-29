@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.core.clock import as_utc, resolve_owner_timezone
+from app.core.config import settings
 from app.models.career import FollowUpTask, Milestone, Opportunity, OpportunityEvent
 from app.models.jobs import Job
 from app.models.mailbox import EmailMessage, MailboxAccount
@@ -71,7 +72,9 @@ async def mark_no_reply(session: AsyncSession, now: datetime.datetime | None = N
     now = now or datetime.datetime.now(datetime.timezone.utc)
     mailbox = (await session.execute(select(MailboxAccount).limit(1))).scalar_one_or_none()
     if mailbox is not None:
-        if mailbox.last_synced_at is None or await _has_unread_mail(session, mailbox.generation):
+        # Claude reports how far it has read, and does not use Relayn's queue
+        waiting = settings.MAIL_READER == "relayn" and await _has_unread_mail(session, mailbox.generation)
+        if mailbox.last_synced_at is None or waiting:
             return 0  # The answer may be in mail that Relayn has not read yet
         # While Gmail is out of reach, silence proves nothing
         now = min(now, as_utc(mailbox.last_synced_at))

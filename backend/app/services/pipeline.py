@@ -69,7 +69,14 @@ class CareerPipelineService:
     """
 
     def __init__(self, llm_provider: LLMProvider | None = None):
-        self.llm = llm_provider or get_llm_provider()
+        self._llm = llm_provider
+
+    @property
+    def llm(self) -> LLMProvider:
+        # Created on first use: saving a result that Claude worked out needs no AI provider
+        if self._llm is None:
+            self._llm = get_llm_provider()
+        return self._llm
 
     async def process_email_message(self, email_message_id: uuid.UUID) -> bool:
         """Processes a single email message from the database."""
@@ -85,9 +92,6 @@ class CareerPipelineService:
             sent_at = email.sent_at
             direction = email.direction
             owner_tz = await resolve_owner_timezone(session)
-            owner_address = address_of(
-                (await session.execute(select(MailboxAccount.email_address).limit(1))).scalar_one_or_none() or ""
-            )
 
             if direction == "inbound" and is_bulk_mail(sender, subject):
                 # Job alerts and newsletters are filed by rule, which saves an AI call for each one
@@ -108,12 +112,26 @@ class CareerPipelineService:
             direction=direction,
             sent_at=as_utc(sent_at).astimezone(owner_tz),
         )
+        return await self.apply_extraction(email_message_id, extracted)
 
+    async def apply_extraction(self, email_message_id: uuid.UUID, extracted: EmailExtractionResult) -> bool:
+        """Turn what was read from a stored email into records. The rules are the same whoever read it."""
         async with async_session_factory() as session:
-            # Re-fetch email in session to mark processed
-            email = await session.get(EmailMessage, email_message_id)
-            if not email:
+            # Locked, so two readers can never apply the same email twice
+            email = await session.get(EmailMessage, email_message_id, with_for_update=True)
+            if not email or email.is_processed:
                 return False
+
+            sender = email.sender
+            recipients = email.recipients
+            subject = email.subject
+            body = email.body_plain
+            sent_at = email.sent_at
+            direction = email.direction
+            owner_tz = await resolve_owner_timezone(session)
+            owner_address = address_of(
+                (await session.execute(select(MailboxAccount.email_address).limit(1))).scalar_one_or_none() or ""
+            )
 
             email.is_processed = True
             email.primary_category = extracted.primary_category
