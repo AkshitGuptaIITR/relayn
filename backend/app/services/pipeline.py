@@ -36,6 +36,7 @@ from app.services.senders import (
     is_machine_address,
 )
 from app.services.sources import infer_source
+from app.services.statuses import apply_contact, stage_of
 
 logger = logging.getLogger("relayn.pipeline")
 
@@ -49,7 +50,9 @@ ACTIVE_EVENT_TYPES = {
     "interview_completed",
     "offer_received",
 }
-CLOSING_EVENT_TYPES = {"rejection_received", "offer_declined", "manual_update", "review_resolved"}
+CLOSING_EVENT_TYPES = {
+    "rejection_received", "position_closed", "offer_declined", "manual_update", "review_resolved",
+}
 
 # Tasks that are finished as soon as the owner writes back
 _REPLY_TASK = re.compile(r"\b(reply|respond|follow[ -]?up|availability|confirm|share|send|answer)\b", re.IGNORECASE)
@@ -196,7 +199,7 @@ class CareerPipelineService:
                     .join(OpportunityContact, OpportunityContact.opportunity_id == Opportunity.id)
                     .where(OpportunityContact.contact_id.in_(contact_ids))
                     .where(Opportunity.company_id == company.id)
-                    .where(Opportunity.status.notin_(["rejected", "withdrawn"]))
+                    .where(Opportunity.status.notin_(TERMINAL_STAGES))
                     .order_by(Opportunity.updated_at.desc())
                 )
                 # One recruiter often handles several roles, so the role has to fit too
@@ -278,14 +281,13 @@ class CareerPipelineService:
 
                 # Date-aware forward-only status progression (see matching.next_status)
                 new_status = next_status(
-                    opportunity.status,
+                    stage_of(opportunity),
                     extracted.current_stage,
                     email_at=as_utc(sent_at),
                     closed_at=await self._latest_event_at(session, opportunity.id, CLOSING_EVENT_TYPES),
                     last_active_at=await self._latest_event_at(session, opportunity.id, ACTIVE_EVENT_TYPES),
                 )
-                if new_status != opportunity.status:
-                    opportunity.status = new_status
+                if apply_contact(opportunity, new_status, as_utc(sent_at)):
                     opportunity.record_version += 1
 
                 if extracted.salary_text and not opportunity.salary_text:

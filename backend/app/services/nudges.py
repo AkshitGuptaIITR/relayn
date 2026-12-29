@@ -26,7 +26,7 @@ from sqlalchemy.orm import selectinload
 from app.core.clock import as_utc, next_weekday
 from app.models.career import Milestone, Opportunity, OpportunityContact, OpportunityEvent
 from app.models.mailbox import EmailMessage, MailboxAccount
-from app.services.matching import TERMINAL_STAGES
+from app.services.matching import INACTIVE_STAGES, TERMINAL_STAGES
 from app.services.senders import address_of, is_bulk_mail, is_machine_address, is_person_sender, name_of
 
 NudgeKind = Literal["reply", "thank_you", "follow_up", "last_follow_up"]
@@ -186,7 +186,7 @@ def _pick_contact(situation: Situation, messages: list[Message]) -> tuple[Contac
 
 def assess(situation: Situation, now: datetime.datetime, tz: datetime.tzinfo) -> Nudge | None:
     """Apply the follow-up rules. Returns None when there is nothing to write."""
-    if situation.status in TERMINAL_STAGES:
+    if situation.status in INACTIVE_STAGES:
         return None
     today = now.astimezone(tz).date()
 
@@ -320,7 +320,7 @@ def assess(situation: Situation, now: datetime.datetime, tz: datetime.tzinfo) ->
 async def load_situations(
     session: AsyncSession, opportunity_ids: list[uuid.UUID] | None = None
 ) -> list[tuple[Opportunity, Situation]]:
-    """Collect the conversation, contacts and rounds of every open opportunity."""
+    """Collect the conversation, contacts and rounds of every opportunity that nobody ended."""
     stmt = (
         select(Opportunity)
         .options(

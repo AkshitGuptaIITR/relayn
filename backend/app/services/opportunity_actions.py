@@ -21,6 +21,7 @@ from app.models.planner import BriefActionState, CalendarEvent
 from app.schemas.planner import CreateMilestoneRequest, CreateOpportunityRequest, LogContactRequest
 from app.services.matching import STAGE_RANK, TERMINAL_STAGES, find_company, is_generic_role
 from app.services.senders import company_domain_from
+from app.services.statuses import NO_REPLY, apply_contact, set_status, stage_of
 
 CHANNEL_LABELS = {
     "linkedin": "on LinkedIn",
@@ -161,10 +162,15 @@ async def merge_opportunities(session: AsyncSession, target: Opportunity, duplic
     if is_generic_role(target.role_title) and not is_generic_role(duplicate.role_title):
         target.role_title = duplicate.role_title
     # An open stage wins over a closed one, because the duplicate may only hold an old rejection
-    if target.status in TERMINAL_STAGES and duplicate.status not in TERMINAL_STAGES:
-        target.status = duplicate.status
-    elif duplicate.status not in TERMINAL_STAGES and STAGE_RANK[duplicate.status] > STAGE_RANK[target.status]:
-        target.status = duplicate.status
+    stage, other = stage_of(target), stage_of(duplicate)
+    went_quiet = NO_REPLY in (target.status, duplicate.status) and all(
+        o.status == NO_REPLY or o.status in TERMINAL_STAGES for o in (target, duplicate)
+    )
+    if other not in TERMINAL_STAGES and (stage in TERMINAL_STAGES or STAGE_RANK[other] > STAGE_RANK[stage]):
+        stage = other
+    set_status(target, stage)
+    if went_quiet:
+        set_status(target, NO_REPLY)
     target.salary_text = target.salary_text or duplicate.salary_text
     target.location = target.location or duplicate.location
     target.source = target.source if target.source not in (None, "other") else duplicate.source
@@ -199,13 +205,15 @@ async def log_contact(
     summary = " ".join(part for part in (lead, where) if part)
     if payload.note and payload.note.strip():
         summary += f": {payload.note.strip()}"
+    at = moment_for(payload.happened_on, tz)
     add_event(
         session,
         opportunity.id,
         "contact_logged_out" if payload.direction == "out" else "contact_logged_in",
         summary,
-        moment_for(payload.happened_on, tz),
+        at,
     )
+    apply_contact(opportunity, stage_of(opportunity), at)
     if payload.direction == "out":
         opportunity.snoozed_until = None
     await session.flush()
@@ -225,6 +233,11 @@ async def add_milestone(
         status="pending",
     )
     session.add(milestone)
+    if milestone.scheduled_at or milestone.scheduled_date:
+        # A dated round shows the process is alive
+        day = milestone.scheduled_date or milestone.scheduled_at.date()
+        at = milestone.scheduled_at or datetime.datetime.combine(day, datetime.time(12), tzinfo=datetime.timezone.utc)
+        apply_contact(opportunity, stage_of(opportunity), at)
     await session.flush()
     return milestone
 

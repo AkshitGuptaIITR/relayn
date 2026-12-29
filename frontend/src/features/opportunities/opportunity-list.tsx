@@ -18,7 +18,7 @@ import { apiClient } from '../../lib/api'
 import { cn } from '../../lib/cn'
 import { formatDate, formatNumber } from '../../lib/format'
 import { queryKeys } from '../../lib/query-keys'
-import { ALL_STATUS_OPTIONS, SOURCE_LABELS, SOURCE_OPTIONS, STAGE_META } from '../../lib/stage-meta'
+import { ALL_STATUS_OPTIONS, SOURCE_LABELS, SOURCE_OPTIONS, STAGE_META, isActive } from '../../lib/stage-meta'
 import type { OpportunitySummary } from '../../types/career'
 import { Alert } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
@@ -92,7 +92,7 @@ export function OpportunityList() {
       if (activeSource !== 'all' && (opp.source ?? 'other') !== activeSource) return false
 
       if (activeStatus === 'active') {
-        if (['rejected', 'withdrawn'].includes(opp.status)) return false
+        if (!isActive(opp.status)) return false
       } else if (activeStatus === 'interviews') {
         if (!['screening', 'assessment', 'interviewing'].includes(opp.status)) return false
       } else if (activeStatus !== 'all' && opp.status !== activeStatus) {
