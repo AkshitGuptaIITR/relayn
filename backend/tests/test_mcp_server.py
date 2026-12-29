@@ -95,19 +95,22 @@ async def test_postgres_refuses_changes(records):
 
 
 @pytest.mark.asyncio
-async def test_every_tool_is_marked_read_only():
-    tools = await server.list_tools()
-    assert [t.name for t in tools] == ["list_applications"]
-    assert all(t.annotations.read_only_hint for t in tools)
+async def test_tools_say_what_they_may_do():
+    tools = {t.name: t.annotations for t in await server.list_tools()}
+    assert {name for name, a in tools.items() if a.read_only_hint} == {"list_applications", "find_unsaved_emails"}
+    assert set(tools) - {"list_applications", "find_unsaved_emails"} == {
+        "start_check", "save_emails", "import_emails", "finish_check"
+    }
+    assert not any(a.destructive_hint for a in tools.values())
 
 
-def started_by_claude(database_url: str) -> StdioServerParameters:
+def started_by_claude(database_url: str, **env: str) -> StdioServerParameters:
     """Start it exactly as `mcp-config` tells the Claude app to, from an unrelated folder."""
     config = json.loads(CliRunner().invoke(cli, ["mcp-config"]).stdout)["mcpServers"]["relayn"]
     assert config["command"] == sys.executable
     return StdioServerParameters(
         command=config["command"], args=config["args"], cwd=os.path.abspath(os.sep),
-        env={**os.environ, "DATABASE_URL": database_url},
+        env={**os.environ, "DATABASE_URL": database_url, **env},
     )
 
 
@@ -130,3 +133,30 @@ async def test_it_explains_a_stopped_database_without_the_password():
         result = await client.call_tool("list_applications", {})
         message = result.content[0].text
         assert result.is_error and "Start PostgreSQL" in message and "hunter2" not in message
+
+
+@pytest.mark.asyncio
+async def test_a_whole_check_through_a_real_client(empty_db):
+    email = {
+        "gmail_message_id": "1a2b3c4d5e6f7a8b", "gmail_thread_id": "1a2b3c4d5e6f7a8b", "direction": "inbound",
+        "sender": "Ines <ines@northlight.example>", "recipients": ["sam@example.com"], "subject": "Interview",
+        "sent_at": "2026-11-02T10:00:00+05:30", "excerpt": "We would like to invite you to an interview.",
+        "result": {"primary_category": "career_direct", "company_name": "Northlight", "role_title": "AI Engineer",
+                   "current_stage": "interviewing", "event_type": "interview_scheduled", "confidence": 0.95},
+    }
+    params = started_by_claude(settings.DATABASE_URL, MAIL_READER="claude")
+    async with stdio_client(params) as streams, ClientSession(*streams) as client:
+        await client.initialize()
+
+        async def call(name: str, **args):
+            result = await client.call_tool(name, args)
+            assert not result.is_error, result.content
+            return result.structured_content
+
+        assert (await call("start_check", owner_email="sam@example.com"))["read_until"] is None
+        assert (await call("find_unsaved_emails", gmail_message_ids=[email["gmail_message_id"]]))["result"]
+        report = await call("save_emails", emails=[email])
+        assert report["outcomes"] == {"saved": 1} and report["emails"][0]["status"] == "interviewing"
+        done = await call("finish_check", read_until="2026-11-03T00:00:00+05:30")
+        assert done["state"]["applications"] == 1 and done["moved_to_no_reply"] == 0
+        assert (await call("list_applications"))["counts_by_status"]["interviewing"] == 1

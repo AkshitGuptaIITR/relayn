@@ -2,7 +2,8 @@ import asyncio
 import logging
 import signal
 from typing import Any
-from sqlalchemy import select
+from sqlalchemy import select, update
+from app.core.config import settings
 from app.db.session import async_session_factory
 from app.jobs.dispatcher import JobDispatcher
 from app.jobs.handlers import MarkNoReplyHandler, ProcessEmailHandler, SyncCalendarHandler, SyncMailboxHandler
@@ -18,9 +19,10 @@ logger = logging.getLogger("relayn.worker")
 def create_default_dispatcher() -> JobDispatcher:
     """Builds and registers default job handlers for the background worker."""
     dispatcher = JobDispatcher()
-    dispatcher.register("sync_mailbox", SyncMailboxHandler())
+    if settings.MAIL_READER == "relayn":
+        dispatcher.register("sync_mailbox", SyncMailboxHandler())
+        dispatcher.register("process_email", ProcessEmailHandler())
     dispatcher.register("sync_calendar", SyncCalendarHandler())
-    dispatcher.register("process_email", ProcessEmailHandler())
     dispatcher.register("mark_no_reply", MarkNoReplyHandler())
     return dispatcher
 
@@ -90,6 +92,10 @@ class BackgroundWorker:
         try:
             async with async_session_factory() as session:
                 updated = await backfill_sources(session)
+                # Left behind when Relayn was stopped in the middle of a sync. The next sync sets it again.
+                await session.execute(
+                    update(MailboxAccount).where(MailboxAccount.sync_status == "syncing").values(sync_status="idle")
+                )
                 await session.commit()
             if updated:
                 logger.info("Worked out the channel of %d existing opportunities.", updated)
@@ -206,6 +212,8 @@ class BackgroundWorker:
             # Ahead of reading emails (2), or a long first import would keep new mail out for hours
             # The check for silent companies comes last (1), once the new mail has been read
             for job_type, priority in (("sync_mailbox", 3), ("sync_calendar", 3), ("mark_no_reply", 1)):
+                if job_type == "sync_mailbox" and settings.MAIL_READER == "claude":
+                    continue
                 await repo.enqueue(
                     job_type=job_type,
                     payload={"trigger": "scheduled"},

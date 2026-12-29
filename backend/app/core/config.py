@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # Owner Preferences
     RELAYN_TIMEZONE: str = "UTC"
 
+    # Who finds and reads the job mail. "relayn": the worker fetches Gmail and AI_PROVIDER reads it.
+    # "claude": Claude reads Gmail itself and saves through the local MCP server; Relayn fetches nothing.
+    MAIL_READER: Literal["relayn", "claude"] = "relayn"
+
     # First Gmail import: how far back to look
     RELAYN_IMPORT_LOOKBACK_DAYS: int = Field(default=180, ge=1, le=3650)
 

@@ -75,7 +75,12 @@ pnpm build     # tsc -b && vite build; this is the type check
 `LLMProvider` is a Protocol, and `factory.get_llm_provider()` picks the implementation. `PydanticAIExtractionProvider` runs a Pydantic AI agent on Gemini. On quota or availability errors it raises `ExtractionUnavailableError`, so the job is retried (see `AI_FALLBACK_TO_RULES`). Wrap every Gemini model in `PacedModel` (`rate_limits.py`), which keeps calls under `GEMINI_REQUESTS_PER_MINUTE`. A 429 becomes `AIRateLimitedError`: the worker then stores one pause for all `AI_JOB_TYPES` (`services/ai_pause.py`) and releases the job without counting the attempt. `gemini.py` is an older direct-SDK provider.
 
 ### Local MCP server (`app/mcp_server.py`)
-Lets the Claude desktop app on the same computer read Relayn. The app starts it over stdio, so it needs neither the API nor a port. `uv run python -m app.cli mcp-config` prints the settings for `claude_desktop_config.json`. It has one tool, `list_applications`. Rules: open sessions with `read_only_session()`, which makes Postgres refuse writes; never print to stdout; return no email text or contact details; raise `ToolError` with a message the owner can act on.
+Lets the Claude desktop app on the same computer use Relayn. The app starts it over stdio, so it needs neither the API nor a port. `uv run python -m app.cli mcp-config` prints the settings for `claude_desktop_config.json`.
+- `MAIL_READER=claude` turns the old path off: the worker registers neither `sync_mailbox` nor `process_email`, and `sync_mailbox()` returns at once. Claude reads Gmail through its own connection and saves with `start_check` → `find_unsaved_emails` → `save_emails` or `import_emails` → `finish_check`. Saving is refused in the default mode, so an email is never read by both.
+- `services/claude_mail.py` stores the email and hands Claude's `EmailExtractionResult` to `CareerPipelineService.apply_extraction`, the same code that applies Gemini's results. Put matching and status rules there, never in a tool.
+- `finish_check` moves `MailboxAccount.last_synced_at`, which is also the date up to which `mark_no_reply` may judge silence.
+- `import_emails` reads only `imports/*.json` in the project root (gitignored, since it holds real mail).
+- Rules for tools: use `read_only_session()` for looking and `explained_errors()` for saving; never print to stdout; return no email text or contact details; add no tool that deletes, runs SQL or sends.
 
 ### Generation fencing
 `MailboxAccount.generation` is stamped on emails and jobs. Purge (`POST /api/settings/purge`) increments it and calls `JobRepository.cancel_generation`, which cancels in-flight work from the old generation. New mailbox-scoped writes must carry the current generation.

@@ -6,6 +6,7 @@ export interface SettingsData {
   sync_status: string
   has_google_credentials: boolean
   google_oauth_configured: boolean
+  mail_reader: 'relayn' | 'claude'
   ai_provider: string
   ai_model: string
   ai_framework: string

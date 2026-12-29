@@ -174,14 +174,16 @@ flowchart TD
 
 ---
 
-### Ask Claude About Your Applications (first version)
-Relayn includes a small local MCP server, so the Claude desktop app on the same computer can list your applications and their status. It can only read, and it returns no email text.
+### Let Claude Read Your Job Mail
+Instead of Gemini, Claude can read your Gmail through its own connection and save the result here, through a small local MCP server. Relayn then fetches no mail and sends none to an AI.
 
-1. In `backend`, run `uv run python -m app.cli mcp-config`.
-2. In the Claude desktop app, open **Settings > Developer > Edit Config** and add the printed `relayn` entry under `mcpServers`. Keep any entries that are already there.
-3. Quit Claude completely and open it again.
+1. Set `MAIL_READER=claude` in `.env`.
+2. In `backend`, run `uv run python -m app.cli mcp-config`.
+3. In the Claude desktop app, open **Settings > Developer > Edit Config** and add the printed `relayn` entry under `mcpServers`. Keep any entries that are already there.
+4. Connect Gmail in Claude, then quit Claude completely and open it again.
+5. Ask: *"Check my job mail since 27 October and save it in Relayn."* After that, *"Check my job mail"* continues where the last check stopped.
 
-PostgreSQL must be running. Relayn's API and worker don't have to be. Claude sees the companies, roles, statuses and dates that the tool returns.
+PostgreSQL must be running during a check. Relayn's API and worker only have to run when you want to look at the app or use the calendar. Relayn stores the sender, subject, date and a short excerpt of each job email, and never private mail. Matching, duplicates and statuses follow the same rules as before.
 
 ---
 
