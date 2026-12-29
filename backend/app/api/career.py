@@ -49,7 +49,7 @@ from app.schemas.career import (
 
 from app.schemas.planner import ChannelStatsDTO
 from app.services.channels import load_channel_stats
-from app.services.matching import INACTIVE_STAGES
+from app.services.matching import INACTIVE_STAGES, is_generic_role
 from app.services.statuses import NO_REPLY, set_status, stage_of
 
 router = APIRouter(prefix="/api/career", tags=["career"])
@@ -510,7 +510,7 @@ async def resolve_review_proposal(
     session: dict = Depends(require_authenticated_owner),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Resolve a review proposal and apply confirmed or edited fields to the opportunity."""
+    """Accept confirms the opportunity as it is now, edit applies the fields sent, dismiss changes nothing."""
     proposal = await db.get(ReviewProposal, proposal_id)
     if not proposal:
         raise HTTPException(status_code=404, detail="Proposal not found")
@@ -518,19 +518,19 @@ async def resolve_review_proposal(
     if action in ("accepted", "edited") and proposal.opportunity_id:
         opp = await db.get(Opportunity, proposal.opportunity_id)
         if opp:
-            proposed = proposal.proposed_changes or {}
-            next_role = (payload.role_title if payload and payload.role_title else proposed.get("role_title"))
-            next_stage = (payload.stage if payload and payload.stage else proposed.get("stage"))
+            # The pipeline applied this email when it flagged it, so the proposal is a copy of an older
+            # state. Only what the owner sends may change the stage, and accepting confirms today's.
+            next_role = payload.role_title if payload else None
+            next_stage = payload.stage if payload else None
+            if action == "accepted" and next_role is None and is_generic_role(opp.role_title):
+                flagged_role = (proposal.proposed_changes or {}).get("role_title")
+                next_role = None if is_generic_role(flagged_role) else flagged_role
 
             applied_notes: list[str] = []
             if isinstance(next_role, str) and next_role.strip() and next_role.strip() != opp.role_title:
                 opp.role_title = next_role.strip()
                 applied_notes.append(f"role={opp.role_title}")
-            if (
-                isinstance(next_stage, str)
-                and next_stage in list(OpportunityStatus)
-                and set_status(opp, next_stage)
-            ):
+            if next_stage is not None and set_status(opp, next_stage):
                 applied_notes.append(f"stage={opp.status}")
 
             opp.provenance = "manual" if action == "edited" else "confirmed"
