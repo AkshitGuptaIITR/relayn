@@ -66,7 +66,7 @@ async def mark_no_reply(session: AsyncSession, now: datetime.datetime | None = N
     """
     Move opportunities without any contact for 30 days to no_reply. Returns how many changed.
 
-    Contact is anything in the timeline, any email in its threads in either direction, and any interview
+    Contact is anything in the timeline except a review, any email in its threads in either direction, and any interview
     round, also one that is still ahead.
     """
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -134,8 +134,9 @@ async def _last_contacts(
     ids = list(opportunity_ids)
     linked = aliased(EmailMessage)
     queries = (
+        # A review is the owner reading an old email, not contact with the company
         select(OpportunityEvent.opportunity_id, func.max(OpportunityEvent.occurred_at))
-        .where(OpportunityEvent.opportunity_id.in_(ids))
+        .where(OpportunityEvent.opportunity_id.in_(ids), OpportunityEvent.event_type != "review_resolved")
         .group_by(OpportunityEvent.opportunity_id),
         # The whole thread, including short replies that were not classified as career mail
         select(OpportunityEvent.opportunity_id, func.max(EmailMessage.sent_at))

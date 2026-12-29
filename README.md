@@ -96,7 +96,7 @@ Unlike generic trackers, Relayn understands tech hiring loops:
 
 ### 🛡️ 4. Human-in-the-Loop Review Queue
 - If an email contains ambiguous data (e.g. uncertain role title or conflicting company domain), the agent flags it for human review.
-- The **Review Queue** UI lets you inspect proposed changes and accept, edit, or dismiss them with one click.
+- The **Review Queue** UI shows the emails Relayn was unsure about. Accept confirms the application as it is now, edit corrects it, and dismiss leaves it alone. Accepting an old email never undoes what a newer one established.
 
 ### ⏰ 5. Actionable Follow-ups & Recruiter Contacts Directory
 - Captures recruiter names, email addresses, and roles.

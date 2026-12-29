@@ -88,17 +88,18 @@ export function ReviewQueuePage() {
   })
 
   const startEdit = (proposal: ReviewProposal) => {
+    // Start from the record as it is now: the proposal can be older than the latest email
     const proposed = proposal.proposed_changes
-    const initialStage =
-      (typeof proposed.stage === 'string' && proposed.stage in STAGE_META
+    const proposedStage =
+      typeof proposed.stage === 'string' && proposed.stage in STAGE_META
         ? (proposed.stage as OpportunityStatus)
-        : proposal.current_status) || 'applied'
+        : null
     setEditRole(
-      (typeof proposed.role_title === 'string' && proposed.role_title) ||
-        proposal.current_role_title ||
+      proposal.current_role_title ||
+        (typeof proposed.role_title === 'string' && proposed.role_title) ||
         ''
     )
-    setEditStage(initialStage)
+    setEditStage(proposal.current_status || proposedStage || 'applied')
     setActionError(null)
     setEditingId(proposal.id)
   }
@@ -128,7 +129,7 @@ export function ReviewQueuePage() {
             Human Review Queue
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            Verify low-confidence classifications or ambiguous role updates against source emails.
+            Accept confirms the application as it is now. Edit corrects it. Dismiss leaves it alone.
           </p>
         </div>
 
@@ -363,25 +364,25 @@ export function ReviewQueuePage() {
                     {/* Right: Current vs Proposed Diff */}
                     <div className="rounded-xl border border-border bg-subtle p-4 space-y-3 lg:col-span-6">
                       <div className="text-xs font-semibold uppercase tracking-wider text-ink-secondary">
-                        Current vs. Proposed Record
+                        Now vs. When Flagged
                       </div>
 
                       <dl className="grid grid-cols-2 gap-3 text-xs">
                         <div>
-                          <dt className="text-ink-muted">Current Role</dt>
+                          <dt className="text-ink-muted">Role now</dt>
                           <dd className="mt-0.5 font-medium text-ink">
                             {proposal.current_role_title || 'Unassigned'}
                           </dd>
                         </div>
                         <div>
-                          <dt className="text-ink-muted">Proposed Role</dt>
+                          <dt className="text-ink-muted">Role when flagged</dt>
                           <dd className="mt-0.5 font-medium text-primary">
                             {(typeof changes.role_title === 'string' && changes.role_title) ||
                               'Not specified'}
                           </dd>
                         </div>
                         <div>
-                          <dt className="text-ink-muted">Current Stage</dt>
+                          <dt className="text-ink-muted">Stage now</dt>
                           <dd className="mt-1">
                             {currentStageMeta ? (
                               <Badge variant={currentStageMeta.variant} dot>
@@ -393,7 +394,7 @@ export function ReviewQueuePage() {
                           </dd>
                         </div>
                         <div>
-                          <dt className="text-ink-muted">Proposed Stage</dt>
+                          <dt className="text-ink-muted">Stage in this email</dt>
                           <dd className="mt-1">
                             {proposedStageMeta ? (
                               <Badge variant={proposedStageMeta.variant} dot>
