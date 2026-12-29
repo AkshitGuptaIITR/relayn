@@ -174,6 +174,17 @@ flowchart TD
 
 ---
 
+### Ask Claude About Your Applications (first version)
+Relayn includes a small local MCP server, so the Claude desktop app on the same computer can list your applications and their status. It can only read, and it returns no email text.
+
+1. In `backend`, run `uv run python -m app.cli mcp-config`.
+2. In the Claude desktop app, open **Settings > Developer > Edit Config** and add the printed `relayn` entry under `mcpServers`. Keep any entries that are already there.
+3. Quit Claude completely and open it again.
+
+PostgreSQL must be running. Relayn's API and worker don't have to be. Claude sees the companies, roles, statuses and dates that the tool returns.
+
+---
+
 ## 6. Local-First Security & Privacy Model
 
 Relayn is built for single-tenant local ownership:

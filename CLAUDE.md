@@ -74,6 +74,9 @@ pnpm build     # tsc -b && vite build; this is the type check
 ### LLM providers (`app/integrations/llm/`)
 `LLMProvider` is a Protocol, and `factory.get_llm_provider()` picks the implementation. `PydanticAIExtractionProvider` runs a Pydantic AI agent on Gemini. On quota or availability errors it raises `ExtractionUnavailableError`, so the job is retried (see `AI_FALLBACK_TO_RULES`). Wrap every Gemini model in `PacedModel` (`rate_limits.py`), which keeps calls under `GEMINI_REQUESTS_PER_MINUTE`. A 429 becomes `AIRateLimitedError`: the worker then stores one pause for all `AI_JOB_TYPES` (`services/ai_pause.py`) and releases the job without counting the attempt. `gemini.py` is an older direct-SDK provider.
 
+### Local MCP server (`app/mcp_server.py`)
+Lets the Claude desktop app on the same computer read Relayn. The app starts it over stdio, so it needs neither the API nor a port. `uv run python -m app.cli mcp-config` prints the settings for `claude_desktop_config.json`. It has one tool, `list_applications`. Rules: open sessions with `read_only_session()`, which makes Postgres refuse writes; never print to stdout; return no email text or contact details; raise `ToolError` with a message the owner can act on.
+
 ### Generation fencing
 `MailboxAccount.generation` is stamped on emails and jobs. Purge (`POST /api/settings/purge`) increments it and calls `JobRepository.cancel_generation`, which cancels in-flight work from the old generation. New mailbox-scoped writes must carry the current generation.
 
